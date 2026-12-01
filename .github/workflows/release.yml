@@ -92,6 +92,19 @@ jobs:
             exit 1
           }
 
+      # The changelog is built into ug-paneld (--changelog, web dashboard), so
+      # a panel release must bring its own entry. A beta needs the section of
+      # the version it leads to (v1.7.9-beta1 -> "## v1.7.9").
+      - name: Verify CHANGELOG.md has an entry for this version
+        if: github.ref_type == 'tag' && steps.meta.outputs.kind == 'panel'
+        run: |
+          version="${{ steps.meta.outputs.version }}"
+          base="${version%%-*}"
+          grep -Eq "^## v${base}( |\$)" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md has no '## v${base}' section"
+            exit 1
+          }
+
       - name: Build ug-paneld artifacts
         if: steps.meta.outputs.kind == 'panel' || steps.meta.outputs.kind == 'both'
         run: |

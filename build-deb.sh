@@ -86,6 +86,9 @@ for s in ug-paneld ug-fand; do
     systemctl restart "$s" 2>/dev/null || true
 done
 echo "ug-paneld + ug-fand installed and (re)started."
+# what changed in this version (built into the binary)
+echo
+/usr/bin/ug-paneld --changelog 2>/dev/null || true
 SCRIPT
     chmod 755 "$stage/DEBIAN/postinst"
 

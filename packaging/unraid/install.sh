@@ -39,3 +39,7 @@ sh "$PERSIST/start.sh"
 echo
 echo "Installed. Config: $PERSIST/config.json (synced to /etc/ug-paneld/ at start)."
 echo "After editing the config, run: sh $PERSIST/start.sh"
+
+# what changed in this version (built into the binary)
+echo
+"$PERSIST/ug-paneld" --changelog 2>/dev/null || true

@@ -44,7 +44,7 @@ The iDX6011 Pro has a 258×960 touch display on the front. Under UGOS it shows s
 
 ## Install
 
-Installing **ug-paneld** gives you the touch dashboard **and** fan monitoring and control in one step, because fan control is bundled. The front LEDs are a separate, optional setup (see [Front panel LEDs](#front-panel-leds)). The commands below install **v1.7.8**. If a newer release exists, swap that version into the URL and filename (see the [releases page](../../releases)).
+Installing **ug-paneld** gives you the touch dashboard **and** fan monitoring and control in one step, because fan control is bundled. The front LEDs are a separate, optional setup (see [Front panel LEDs](#front-panel-leds)). The commands below install **v1.7.8**. If a newer release exists, swap that version into the URL and filename (see the [releases page](../../releases)). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), which the installers also print; on the NAS, `ug-paneld --changelog` shows it any time.
 
 > [!NOTE]
 > **Which build do I need?**
@@ -102,11 +102,11 @@ The 9 RGB status LEDs (power, 2× LAN, 6× disk; the non-Pro iDX6011 has a singl
 Full setup: a DKMS kernel module with live activity and SMART health colors. Run as root on the **host**:
 
 ```bash
-wget https://raw.githubusercontent.com/Reevoy24/ugreen-idx6011-panel/master/tools/setup-ugreen-leds.sh
+wget -O setup-ugreen-leds.sh https://raw.githubusercontent.com/Reevoy24/ugreen-idx6011-panel/master/tools/setup-ugreen-leds.sh
 bash setup-ugreen-leds.sh
 ```
 
-The rolling animation stops immediately, disk LEDs show activity and health, and the LAN LEDs blink on traffic. The script also installs the kernel-header meta package (`proxmox-default-headers`), so DKMS rebuilds the module on every kernel update and the LEDs keep working across reboots and upgrades. If the LEDs ever drop to a plain static state after a kernel update, the matching headers were missing: just re-run the script to repair it.
+The rolling animation stops immediately, disk LEDs show activity and health, and the LAN LEDs blink on traffic. The script also installs the kernel-header meta package (`proxmox-default-headers`), so DKMS rebuilds the module on every kernel update and the LEDs keep working across reboots and upgrades. If the LEDs ever drop to a plain static state after a kernel update, the matching headers were missing: run both commands above again to repair it. `-O` replaces an older copy of the script, so you always run the current one.
 
 Colors live in `/etc/ugreen-leds.conf` (`COLOR_POWER`, `COLOR_DISK_HEALTH`, `COLOR_NETDEV_NORMAL`, plus health and standby colors the kernel module can show). The setup script only writes that file when it does not exist yet, so your edits survive a re-run; restart `ugreen-diskiomon` to apply them. The three main colors are also editable in the [web dashboard](#web-dashboard) under **LED colors**.
 
@@ -385,7 +385,7 @@ This is opt-in. Add `api_port` to `config.json` and ug-paneld serves a browser d
 }
 ```
 
-Add these two keys to `/etc/ug-paneld/config.json` (on TrueNAS and Unraid, edit the copy on your pool or flash drive instead, see [Configuration](#configuration)), restart ug-paneld, then open `http://<nas-ip>:8080`. The running ug-paneld version is shown in the dashboard footer, which is handy when filing an issue.
+Add these two keys to `/etc/ug-paneld/config.json` (on TrueNAS and Unraid, edit the copy on your pool or flash drive instead, see [Configuration](#configuration)), restart ug-paneld, then open `http://<nas-ip>:8080`. The running ug-paneld version is shown in the dashboard footer, which is handy when filing an issue. Click it to see what changed in this version.
 
 * **Drive bays:** the Storage section shows the six front bays with the drive in each (model, size, temperature), matched to the bay by its SATA controller port. With the [front LEDs](#front-panel-leds) set up, clicking a bay blinks its LED blue for 10 seconds (`led_identify_secs`), so you can find a drive before you pull it (`POST /api/leds/identify` with `{"bay":N}`).
 * **Monitoring is open** on the LAN. **Changing settings or fan mode** needs the password when `api_password` is set. **Restart and shutdown always need it** and are refused entirely when no password is set.
@@ -571,7 +571,7 @@ If a connector **is** connected but the screen stays black, set `"debug": true`,
 **Text console on an external monitor is tiny (front panel and big screen together).** With the front panel and an external HDMI/DP monitor both connected, the Linux text console sizes itself to the smallest display, so the big monitor only shows a tiny 258×960 console in the corner. This is not ug-paneld: the two screens sit on separate display pipes, and it is simply how the in-kernel framebuffer console clones. The opt-in `tools/setup-nondesktop-console.sh` marks the front panel as a "non-desktop" display (the same flag the kernel already uses for VR headsets and the Apple Touch Bar) via a per-unit EDID override, so the console ignores the panel and uses the external monitor at its full resolution. ug-paneld keeps driving the panel normally, since it selects the connector directly and never reads the EDID identity. Proxmox/Debian only, run as root on the host:
 
 ```bash
-wget https://raw.githubusercontent.com/Reevoy24/ugreen-idx6011-panel/master/tools/setup-nondesktop-console.sh
+wget -O setup-nondesktop-console.sh https://raw.githubusercontent.com/Reevoy24/ugreen-idx6011-panel/master/tools/setup-nondesktop-console.sh
 bash setup-nondesktop-console.sh    # --uninstall reverts it
 reboot
 ```

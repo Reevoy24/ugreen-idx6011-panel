@@ -100,3 +100,7 @@ sh "$DEST/start.sh"
 echo
 echo "Installed to $DEST. Config: $DEST/config.json (synced to /etc/ug-paneld/ at start)."
 echo "After editing the config, run: sh $DEST/start.sh"
+
+# what changed in this version (built into the binary)
+echo
+"$DEST/ug-paneld" --changelog 2>/dev/null || true

@@ -115,11 +115,90 @@ function setOnline(on) {
   setText("pill-text", on ? t("online") : t("offline"));
 }
 
+/* The footer version opens the changelog that ug-paneld has built in
+ * (/api/changelog), so it works without internet. ug-fand has none, so there
+ * the version links to its release notes, opened by the browser only. A beta's
+ * release is deleted once the stable ships, so betas link to the release list. */
+const RELEASES = "https://github.com/Reevoy24/ugreen-idx6011-panel/releases";
+function setVersion(ver, fand) {
+  const v = $("appver");
+  if (!v) return;
+  let a = v.querySelector("a");
+  if (!a) {
+    v.textContent = " · ";
+    a = document.createElement("a");
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.addEventListener("click", openChangelog);
+    v.appendChild(a);
+  }
+  a.textContent = "v" + ver;
+  a.href = /^\d+\.\d+\.\d+$/.test(ver) ? RELEASES + "/tag/" + (fand ? "ug-fand-v" : "v") + ver : RELEASES;
+  a.title = t(fand ? "release_notes" : "whats_new");
+}
+
+/* Just enough Markdown for CHANGELOG.md: "## " version headings, "### ",
+ * "- " bullets, paragraphs, `code`, **bold** and https links. Everything is
+ * escaped first, so the text cannot inject markup. */
+function mdInline(s) {
+  return esc(s).replace(/"/g, "&quot;") // quotes too: link URLs end up in href="…"
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function changelogHtml(md) {
+  const lines = md.replace(/\r/g, "").split("\n");
+  const first = lines.findIndex((l) => l.startsWith("## ")); // skip the title and intro
+  let h = "", inList = false;
+  const endList = () => { if (inList) { h += "</ul>"; inList = false; } };
+  for (const l of lines.slice(Math.max(first, 0))) {
+    if (l.startsWith("## ")) {
+      endList();
+      const ver = (l.match(/^## v(\d+\.\d+\.\d+)/) || [])[1] || "";
+      h += `<h3 data-ver="${ver}">${mdInline(l.slice(3))}</h3>`;
+    } else if (l.startsWith("### ")) {
+      endList();
+      h += `<h4>${mdInline(l.slice(4))}</h4>`;
+    } else if (/^[-*] /.test(l)) {
+      if (!inList) { h += "<ul>"; inList = true; }
+      h += `<li>${mdInline(l.slice(2))}`;
+    } else if (inList && /^\s+\S/.test(l)) {
+      h += " " + mdInline(l.trim()); // continuation of a bullet
+    } else if (l.trim()) {
+      endList();
+      h += `<p>${mdInline(l)}</p>`;
+    } else endList();
+  }
+  endList();
+  return h;
+}
+
+async function openChangelog(e) {
+  if (!hasPanel) return; // ug-fand: plain link to the release notes
+  e.preventDefault();
+  const body = $("changelog-body");
+  try {
+    const r = await fetch("/api/changelog", { cache: "no-cache" });
+    if (!r.ok) throw new Error(r.status);
+    body.innerHTML = changelogHtml(await r.text());
+  } catch {
+    body.innerHTML = `<p>${esc(t("changelog_error"))}</p>`;
+  }
+  $("changelog").hidden = false;
+  /* start at the installed version; for a beta, the version it leads to */
+  const base = ((last && last.version) || "").split("-")[0];
+  const cur = base && body.querySelector(`h3[data-ver="${base}"]`);
+  if (cur) { cur.classList.add("cur"); body.scrollTop = cur.offsetTop - body.offsetTop; }
+  else body.scrollTop = 0;
+  $("changelog-close").focus();
+}
+function closeChangelog() { $("changelog").hidden = true; }
+
 function render(s) {
   last = s;
   if (s.valid === false) return; // daemon up but no snapshot yet
 
-  if (s.version) { const v = $("appver"); if (v) v.textContent = " · v" + s.version; }
+  if (s.version) setVersion(s.version, (s.caps || {}).has_panel === false);
 
   /* capability gating — ug-fand (non-Pro, no display) sets has_panel:false, so
    * hide every display-only control (the settings panel + the power buttons) and
@@ -646,6 +725,10 @@ function wireControls() {
       try { await postJSON("/api/fan/mode", { mode }); } catch (err) { toast(err.message); }
     });
   });
+
+  $("changelog-close").addEventListener("click", closeChangelog);
+  $("changelog").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeChangelog(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("changelog").hidden) closeChangelog(); });
 
   $("btn-restart").addEventListener("click", () => openConfirm("reboot"));
   $("btn-shutdown").addEventListener("click", () => openConfirm("poweroff"));

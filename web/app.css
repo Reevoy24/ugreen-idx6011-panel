@@ -184,6 +184,8 @@ input[type="time"], .tfield select { background: var(--btn); color: var(--text);
 .dbtns { display: flex; gap: 10px; }
 
 footer { margin-top: 24px; text-align: center; color: var(--muted); font-size: 12px; }
+footer a { color: inherit; text-decoration: none; }
+footer a:hover, footer a:focus-visible { color: var(--text); text-decoration: underline; }
 body.offline .card, body.offline .panel, body.offline .modes, body.offline .cc, body.offline .grid { opacity: .5; }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2a1416; color: #ffb3ae; border: 1px solid rgba(255,69,58,.4); padding: 10px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; z-index: 20; }
@@ -191,3 +193,17 @@ body.offline .card, body.offline .panel, body.offline .modes, body.offline .cc, 
 .toast[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* changelog dialog (opened from the version in the footer) */
+.dialog.wide { max-width: 560px; max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.dialog h2 { margin: 0 0 14px; font-size: 17px; font-weight: 600; }
+.changelog { overflow-y: auto; margin: 0 -6px 18px 0; padding-right: 6px; font-size: 14px; line-height: 1.5; }
+.changelog h3 { margin: 18px 0 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.changelog h3:first-child { margin-top: 0; }
+.changelog h3.cur { color: var(--cyan); }
+.changelog h4 { margin: 10px 0 4px; font-size: 13px; }
+.changelog ul { margin: 0; padding-left: 18px; }
+.changelog li { margin: 4px 0; }
+.changelog p { margin: 0 0 10px; }
+.changelog code { font-size: 12.5px; background: var(--btn); padding: 1px 5px; border-radius: 5px; }
+.changelog a { color: var(--cyan); }
+a.act { display: block; text-decoration: none; }

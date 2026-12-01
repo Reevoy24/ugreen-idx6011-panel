@@ -10,6 +10,7 @@
 #include "backlight.h"
 #include "i18n.h"
 #include "version.h"
+#include "changelog.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -307,6 +308,19 @@ static void send_json(int fd, int code, const char *json) {
         code, reason(code), strlen(json));
     send_raw(fd, hdr, (size_t)hn);
     send_raw(fd, json, strlen(json));
+}
+
+/* The changelog built into the binary (CHANGELOG.md), for the dialog behind
+ * the version in the web dashboard footer. */
+static void handle_changelog(int fd) {
+    const char *md = changelog_text();
+    char hdr[256];
+    int hn = snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\n"
+        "Content-Length: %zu\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n",
+        strlen(md));
+    send_raw(fd, hdr, (size_t)hn);
+    send_raw(fd, md, strlen(md));
 }
 
 static void send_error(int fd, int code, const char *msg) {
@@ -936,6 +950,8 @@ static void handle_request(int fd) {
             if (password_set() && !password_ok(&req)) send_auth_required(fd);
             else handle_settings_post(fd, &req);
         } else send_error(fd, 405, NULL);
+    } else if (strcmp(req.path, "/api/changelog") == 0) {
+        if (is_get) handle_changelog(fd); else send_error(fd, 405, NULL);
     } else if (strcmp(req.path, "/api/wallpapers") == 0) {
         if (is_get) handle_wallpapers(fd); else send_error(fd, 405, NULL);
     } else if (strcmp(req.path, "/api/wallpaper") == 0) {

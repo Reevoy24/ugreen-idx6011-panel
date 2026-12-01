@@ -26,6 +26,8 @@
 #include "api.h"
 #include "leds.h"
 #include "button.h"
+#include "changelog.h"
+#include "version.h"
 
 static volatile int running = 1;
 static volatile int signal_count = 0;
@@ -446,9 +448,44 @@ static int touch_init_retry(const config_t *config) {
     return -1;
 }
 
+/* Command-line queries, answered before the daemon touches any hardware.
+ * Returns -1 when there is no query and the daemon should start. */
+static int handle_args(int argc, char *argv[])
+{
+    if (argc < 2) return -1;
+    const char *a = argv[1];
+    if (!strcmp(a, "--version")) {
+        printf("ug-paneld %s\n", UG_VERSION);
+        return 0;
+    }
+    if (!strcmp(a, "--changelog")) {
+        if (argc > 2 && !strcmp(argv[2], "all")) {
+            fputs(changelog_text(), stdout);
+            return 0;
+        }
+        size_t len;
+        const char *sec = changelog_section(UG_VERSION, &len);
+        if (sec) {
+            fwrite(sec, 1, len, stdout);
+            puts("Older releases: ug-paneld --changelog all");
+        } else {
+            printf("No changelog entry for v%s.\n", UG_VERSION);
+            puts("All releases: https://github.com/Reevoy24/ugreen-idx6011-panel/releases");
+        }
+        return 0;
+    }
+    if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
+        puts("Usage: ug-paneld [--version | --changelog [all]]\n"
+             "Without options it runs the panel daemon (normally started by its service).");
+        return 0;
+    }
+    fprintf(stderr, "ug-paneld: unknown option %s (try --help)\n", a);
+    return 2;
+}
+
 int main(int argc, char *argv[]) {
-    (void)argc;
-    (void)argv;
+    int rc = handle_args(argc, argv);
+    if (rc >= 0) return rc;
 
     struct sigaction sa = { .sa_handler = signal_handler };
     sigemptyset(&sa.sa_mask);

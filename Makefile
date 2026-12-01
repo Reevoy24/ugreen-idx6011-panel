@@ -39,6 +39,7 @@ CSRCS += ./src/opnsense.c
 CSRCS += ./src/touch.c
 CSRCS += ./src/api.c
 CSRCS += ./src/button.c
+CSRCS += ./src/changelog.c
 
 # Include LVGL build files (v9 includes drivers)
 include $(LVGL_DIR)/lvgl/lvgl.mk
@@ -71,6 +72,13 @@ all: default fand
 	@$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 	@echo "CC $<"
 
+# CHANGELOG.md is built into the binary (ug-paneld --changelog, /api/changelog):
+# each line becomes a C string literal, with backslashes, quotes and CRs escaped.
+$(BUILD_DIR)/changelog.inc: CHANGELOG.md
+	@mkdir -p $(BUILD_DIR)
+	@sed -e 's/\r$$//' -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $< > $@
+./src/changelog.o: $(BUILD_DIR)/changelog.inc
+
 default: $(AOBJS) $(COBJS) $(MAINOBJ)
 	$(CC) -o $(BIN) $(MAINOBJ) $(AOBJS) $(COBJS) $(LDFLAGS)
 	@echo "Built $(BIN)"
@@ -100,7 +108,7 @@ install: default
 	sudo cp $(BIN) /usr/bin/$(BIN)
 
 clean:
-	rm -f $(BIN) $(FAND) render-mock $(AOBJS) $(COBJS) $(MAINOBJ) $(MOCKOBJ) $(DEPS) $(MOCKOBJ:$(OBJEXT)=.d)
+	rm -f $(BIN) $(FAND) render-mock $(AOBJS) $(COBJS) $(MAINOBJ) $(MOCKOBJ) $(DEPS) $(MOCKOBJ:$(OBJEXT)=.d) $(BUILD_DIR)/changelog.inc
 
 run: default
 	./$(BIN)
