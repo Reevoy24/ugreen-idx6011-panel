@@ -28,7 +28,7 @@ The iDX6011 Pro has a 258×960 touch display on the front. Under UGOS it shows s
 - 🌙 **Screen sleep.** Backlight off after idle, tap to wake.
 - 🎨 **Wallpapers** behind every page (3 built-ins or your own PNG).
 - 🏠 **Home Assistant.** The optional HTTP API exposes the backlight as a light entity.
-- 📦 **Packaged** for Proxmox/Debian (`.deb`), TrueNAS SCALE and Unraid (tarballs), plus a separate display-free fan-only build for non-Pro units.
+- 📦 **Packaged** for Proxmox/Debian (APT repository, updates with `apt upgrade`), TrueNAS SCALE and Unraid (tarballs), plus a separate display-free fan-only build for non-Pro units.
 
 ## Platform support
 
@@ -44,12 +44,12 @@ The iDX6011 Pro has a 258×960 touch display on the front. Under UGOS it shows s
 
 ## Install
 
-Installing **ug-paneld** gives you the touch dashboard **and** fan monitoring and control in one step, because fan control is bundled. The front LEDs are a separate, optional setup (see [Front panel LEDs](#front-panel-leds)). The commands below install **v1.7.9**. If a newer release exists, swap that version into the URL and filename (see the [releases page](../../releases)). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), which the installers also print; on the NAS, `ug-paneld --changelog` shows it any time.
+Installing **ug-paneld** gives you the touch dashboard **and** fan monitoring and control in one step, because fan control is bundled. The front LEDs are a separate, optional setup (see [Front panel LEDs](#front-panel-leds)). On Proxmox/Debian the APT repository always installs the newest stable release. The TrueNAS and Unraid commands install **v1.7.9**; if a newer release exists, swap that version into the URL and filename (see the [releases page](../../releases)). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), which the installers also print; on the NAS, `ug-paneld --changelog` shows it any time.
 
 > [!NOTE]
 > **Which build do I need?**
 > * **iDX6011 Pro** (it has the front display): use the **panel** packages below.
-> * **non-Pro iDX6011** (it has no display): skip the panel and install the display-free [**ug-fand v1.1.2**](https://github.com/Reevoy24/ugreen-idx6011-panel/releases/tag/ug-fand-v1.1.2) build instead (`.deb` for Proxmox, tarballs for TrueNAS/Unraid). See [Fan control](#fan-control).
+> * **non-Pro iDX6011** (it has no display): skip the panel and install the display-free [**ug-fand v1.1.2**](https://github.com/Reevoy24/ugreen-idx6011-panel/releases/tag/ug-fand-v1.1.2) build instead (APT repository for Proxmox, tarballs for TrueNAS/Unraid). See [Fan control](#fan-control).
 
 ### Proxmox / Debian
 
@@ -64,7 +64,7 @@ apt install ug-paneld
 
 This installs the binary and enables and starts the service. From then on, `apt update && apt upgrade` brings new versions along with the rest of the system. An install made with `dpkg -i` is upgraded the same way once the repository is added.
 
-The repository holds stable releases only and is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`.
+The repository holds stable releases only (no betas) and is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`. It keeps the last five versions, so you can go back one if a release misbehaves, for example `apt install ug-paneld=1.7.8`. To remove everything: `apt remove ug-paneld`, then delete `/etc/apt/sources.list.d/ug-paneld.list` and `/usr/share/keyrings/ug-paneld.gpg`.
 
 If you would rather manage the `i2c-hid-acpi` module yourself, use `stable no-blacklist` instead of `stable main` in the second line. You can also download a release `.deb` and install it without the repository:
 
@@ -105,6 +105,8 @@ From v1.7.5 onward, releases are built by GitHub Actions directly from the tagge
 ```bash
 gh attestation verify ug-paneld_1.7.9_amd64.deb -R Reevoy24/ugreen-idx6011-panel
 ```
+
+The APT repository serves these same release files unchanged: its workflow downloads them from the release, checks them against `SHA256SUMS` and only adds the signed package index. `apt` checks that signature on every update. To check a repository package against its attestation, fetch it with `apt-get download ug-paneld` and run the command above on it.
 
 ## Front panel LEDs
 
@@ -198,7 +200,7 @@ systemctl status ug-fand          # Proxmox / Debian
 cat /var/log/ug-fand.log          # TrueNAS / Unraid
 ```
 
-**Standalone (non-Pro, no panel):** download the display-free [ug-fand v1.1.2](https://github.com/Reevoy24/ugreen-idx6011-panel/releases/tag/ug-fand-v1.1.2) build and install it. The commands install v1.1.2; swap in a newer version if one exists.
+**Standalone (non-Pro, no panel):** install the display-free [ug-fand](https://github.com/Reevoy24/ugreen-idx6011-panel/releases/tag/ug-fand-v1.1.2) build. Don't install it next to ug-paneld, which already includes it. The TrueNAS and Unraid commands install v1.1.2; swap in a newer version if one exists.
 
 Proxmox / Debian: add the [APT repository](#proxmox--debian) with its first two commands, then:
 
