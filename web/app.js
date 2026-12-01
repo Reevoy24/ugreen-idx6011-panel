@@ -175,7 +175,7 @@ function changelogHtml(md) {
 
 async function openChangelog(e) {
   if (!hasPanel) return; // ug-fand: plain link to the release notes
-  e.preventDefault();
+  if (e) e.preventDefault();
   const body = $("changelog-body");
   try {
     const r = await fetch("/api/changelog", { cache: "no-cache" });
@@ -194,6 +194,22 @@ async function openChangelog(e) {
 }
 function closeChangelog() { $("changelog").hidden = true; }
 
+/* Open the changelog once per version, on the first visit after an update.
+ * Remembered per browser. A browser that has no record yet sees it too:
+ * otherwise the release that brings this would show it to nobody. Without
+ * storage (private mode, blocked site data) it never opens on its own. */
+let whatsNewChecked = false;
+function maybeShowWhatsNew(ver) {
+  if (whatsNewChecked || !hasPanel) return;
+  whatsNewChecked = true;
+  let seen;
+  try {
+    seen = localStorage.getItem("ugpaneld_seen_version");
+    localStorage.setItem("ugpaneld_seen_version", ver);
+  } catch { return; }
+  if (seen !== ver) openChangelog();
+}
+
 function render(s) {
   last = s;
   if (s.valid === false) return; // daemon up but no snapshot yet
@@ -205,6 +221,7 @@ function render(s) {
    * keep just the monitoring + fan-control sections. */
   const caps = s.caps || {};
   hasPanel = caps.has_panel !== false;
+  if (s.version) maybeShowWhatsNew(s.version);
   const hasPower = caps.has_power !== false;   /* both the panel and ug-fand expose /api/power */
   toggle("block-settings", hasPanel);
   toggle("btn-restart", hasPower);

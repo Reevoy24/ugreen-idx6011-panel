@@ -4,7 +4,7 @@ What changed in each ug-paneld release, newest first. The same text is built int
 
 ## v1.7.9 — unreleased
 
-- **What's new, built in:** click the version in the web dashboard footer to see what changed in each release. The text ships inside ug-paneld, so it works without internet.
+- **What's new, built in:** after an update the web dashboard shows what changed, once per browser on the first visit. Click the version in the footer to see it again. The text ships inside ug-paneld, so it works without internet.
 - **`ug-paneld --changelog`** prints what changed in the installed version (`--changelog all` for every release). The installers print it at the end too.
 - New `ug-paneld --version` and `--help`.
 
