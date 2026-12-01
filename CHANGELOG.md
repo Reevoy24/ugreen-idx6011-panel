@@ -2,6 +2,12 @@
 
 What changed in each ug-paneld release, newest first. The same text is built into the daemon: `ug-paneld --changelog` prints it, and the web dashboard shows it when you click the version in the footer. Releases before v1.7.0 are described on the [releases page](https://github.com/Reevoy24/ugreen-idx6011-panel/releases).
 
+## v1.7.9 — unreleased
+
+- **What's new, built in:** click the version in the web dashboard footer to see what changed in each release. The text ships inside ug-paneld, so it works without internet.
+- **`ug-paneld --changelog`** prints what changed in the installed version (`--changelog all` for every release). The installers print it at the end too.
+- New `ug-paneld --version` and `--help`.
+
 ## v1.7.8 — 2026-11-07
 
 - **Bay identify works on a plain `ugreen_leds_cli` install** (no LED monitor or `start.sh`): the bay goes back to its previous color and brightness afterwards instead of staying blue.
