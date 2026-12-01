@@ -1,0 +1,101 @@
+name: APT repository
+
+# Publishes the signed APT repository on GitHub Pages:
+#   https://reevoy24.github.io/ugreen-idx6011-panel
+# so Proxmox/Debian users get new versions with `apt upgrade`.
+#
+# Rebuilt from scratch on every run from the .deb assets of the newest stable
+# ug-paneld and ug-fand releases (betas never go in). Nothing binary is
+# committed: the repository only lives in the Pages deployment.
+#
+# Runs when a stable release is published (publishing from the gh CLI or the
+# web UI counts; a release created by this repo's own GITHUB_TOKEN would not
+# trigger it), and by hand via workflow_dispatch.
+#
+# Needs the secret APT_SIGNING_KEY: the armored private key that signs the
+# repository (`gpg --armor --export-secret-keys <fpr>`). Its public half is
+# published as ug-paneld.gpg; changing the key means every user has to fetch
+# it again, so keep a backup.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          command -v apt-ftparchive >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y apt-utils
+          }
+
+      # Keep a few older versions so `apt install ug-paneld=<version>` can
+      # downgrade. Each asset is checked against the release's SHA256SUMS.
+      - name: Download the newest stable release packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: 5
+        run: |
+          mkdir debs
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+                   --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+          panel=$(echo "$tags" | grep -E '^v[0-9]' | head -n "$KEEP")
+          fand=$(echo "$tags" | grep -E '^ug-fand-v[0-9]' | head -n "$KEEP")
+          for tag in $panel $fand; do
+            dir="dl/$tag"
+            mkdir -p "$dir"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+               --pattern '*.deb' --pattern SHA256SUMS || true
+            if [ -f "$dir/SHA256SUMS" ]; then
+              (cd "$dir" && sha256sum --check --ignore-missing SHA256SUMS)
+            else
+              echo "::notice::$tag has no SHA256SUMS (built before CI), not checked"
+            fi
+            cp "$dir"/*.deb debs/ 2>/dev/null || echo "::warning::$tag has no .deb"
+          done
+          ls -la debs
+
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "::error::secret APT_SIGNING_KEY is not set"; exit 1; }
+          echo "$APT_SIGNING_KEY" | gpg --batch --import
+          gpg --list-secret-keys
+
+      - name: Build the repository
+        run: tools/build-apt-repo.sh debs site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -71,6 +71,7 @@ Version: ${VERSION}
 Architecture: amd64
 Maintainer: Sebastian Kowski
 Depends: libdrm2, libcurl4
+Conflicts: ug-fand
 Description: Front panel display + fan control for Ugreen iDX6011 Pro NAS
  Drives the 258x960 display, backlight and touchscreen, and bundles ug-fand for
  fan monitoring and control, all from userspace.${desc_extra}

@@ -53,12 +53,25 @@ Installing **ug-paneld** gives you the touch dashboard **and** fan monitoring an
 
 ### Proxmox / Debian
 
+Add the APT repository once:
+
+```bash
+wget -O /usr/share/keyrings/ug-paneld.gpg https://reevoy24.github.io/ugreen-idx6011-panel/ug-paneld.gpg
+echo "deb [signed-by=/usr/share/keyrings/ug-paneld.gpg] https://reevoy24.github.io/ugreen-idx6011-panel stable main" > /etc/apt/sources.list.d/ug-paneld.list
+apt update
+apt install ug-paneld
+```
+
+This installs the binary and enables and starts the service. From then on, `apt update && apt upgrade` brings new versions along with the rest of the system. An install made with `dpkg -i` is upgraded the same way once the repository is added.
+
+The repository holds stable releases only and is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`.
+
+If you would rather manage the `i2c-hid-acpi` module yourself, use `stable no-blacklist` instead of `stable main` in the second line. You can also download a release `.deb` and install it without the repository:
+
 ```bash
 wget https://github.com/Reevoy24/ugreen-idx6011-panel/releases/download/v1.7.9/ug-paneld_1.7.9_amd64.deb
 dpkg -i ug-paneld_1.7.9_amd64.deb
 ```
-
-This installs the binary and enables and starts the service. A no-blacklist variant (`ug-paneld_1.7.9_no-blacklist_amd64.deb`) is available if you would rather manage the `i2c-hid-acpi` module yourself.
 
 ### TrueNAS SCALE
 
@@ -187,7 +200,14 @@ cat /var/log/ug-fand.log          # TrueNAS / Unraid
 
 **Standalone (non-Pro, no panel):** download the display-free [ug-fand v1.1.2](https://github.com/Reevoy24/ugreen-idx6011-panel/releases/tag/ug-fand-v1.1.2) build and install it. The commands install v1.1.2; swap in a newer version if one exists.
 
-Proxmox / Debian:
+Proxmox / Debian: add the [APT repository](#proxmox--debian) with its first two commands, then:
+
+```bash
+apt update
+apt install ug-fand
+```
+
+Or without the repository:
 
 ```bash
 wget https://github.com/Reevoy24/ugreen-idx6011-panel/releases/download/ug-fand-v1.1.2/ug-fand_1.1.2_amd64.deb

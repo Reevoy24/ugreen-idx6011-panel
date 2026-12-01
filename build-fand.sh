@@ -56,6 +56,7 @@ build_deb() {
 Package: ug-fand
 Version: ${VERSION}
 Architecture: amd64
+Conflicts: ug-paneld
 Maintainer: Sebastian Kowski
 Description: Fan monitor + control for UGREEN iDX6011 NAS (no display)
  Userspace fan monitoring and control for the iDX6011 (Pro and non-Pro,
