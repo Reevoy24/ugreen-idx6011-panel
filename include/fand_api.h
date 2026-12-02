@@ -37,6 +37,7 @@ typedef struct {
     char fan_sys_curve[128];
     int  fan_crit_cpu;          /* critical-temp thresholds (for the gauges) */
     int  fan_crit_sys;
+    int  fan_stalled;           /* bit i set = fan_rpm[i] stalled (see fan_stall.h) */
 
     /* Storage widget mountpoint + the picker options ("/" plus top-level /mnt pools) */
     char storage_path[256];

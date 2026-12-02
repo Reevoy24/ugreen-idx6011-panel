@@ -439,7 +439,11 @@ static void handle_stats(int fd) {
     }
     jappend(&b, "},\"cpu_curve\":"); jcurve(&b, s.fan_cpu_curve);
     jappend(&b, ",\"sys_curve\":"); jcurve(&b, s.fan_sys_curve);
-    jappend(&b, ",\"crit\":{\"cpu\":%d,\"sys\":%d}},", s.fan_crit_cpu, s.fan_crit_sys);
+    jappend(&b, ",\"crit\":{\"cpu\":%d,\"sys\":%d}", s.fan_crit_cpu, s.fan_crit_sys);
+    jappend(&b, ",\"stalled\":[");
+    for (int i = 0, first = 1; i < 4; i++)
+        if (s.fan_stalled & (1 << i)) { jappend(&b, "%s\"%s\"", first ? "" : ",", rn[i]); first = 0; }
+    jappend(&b, "]},");
 
     /* Minimal settings block (display settings don't exist on the non-Pro). The
      * shared frontend hides the whole settings panel when caps.has_panel is

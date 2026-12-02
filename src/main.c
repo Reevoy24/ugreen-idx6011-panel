@@ -55,6 +55,7 @@ static int  g_fan_cpu_pct = -1, g_fan_sys_pct = -1;
 static long g_fan_rpm[4] = { -1, -1, -1, -1 };
 static char g_fan_mode[16] = "", g_fan_cpu_curve[192] = "", g_fan_sys_curve[192] = "";
 static int g_fan_crit_cpu = -1, g_fan_crit_sys = -1;   /* -1 = ug-fand too old / absent */
+static int g_fan_stalled = 0;                           /* bit i = g_fan_rpm[i] stalled */
 
 static api_snapshot_t g_snap; /* assembled each poll cycle, published to the API */
 
@@ -230,9 +231,10 @@ void api_action_power(int poweroff) {
  * and cache it for the web-API snapshot. */
 static void read_fand_status(int update_gui) {
     int cpu_t = -1, sys_t = -1, cp = -1, sp = -1, running = 0;
-    int crit_c = -1, crit_s = -1;
+    int crit_c = -1, crit_s = -1, stalled = 0;
     long rpm[4] = { -1, -1, -1, -1 };
-    char mode[16] = "", cpu_curve[192] = "", sys_curve[192] = "";
+    char mode[16] = "", cpu_curve[192] = "", sys_curve[192] = "", stl[64];
+    static const char *const fan_names[4] = { "cpufan1", "cpufan2", "sysfan1", "sysfan2" };
     FILE *f = fopen("/run/ug-fand/status", "r");
     if (f) {
         running = 1;
@@ -250,17 +252,23 @@ static void read_fand_status(int update_gui) {
             else if (sscanf(line, "crit_sys=%d", &crit_s) == 1) continue;
             else if (sscanf(line, "cpu_curve=%191[^\n]", cpu_curve) == 1) continue;
             else if (sscanf(line, "sys_curve=%191[^\n]", sys_curve) == 1) continue;
+            else if (sscanf(line, "stalled=%63[^\n]", stl) == 1) {
+                for (int i = 0; i < 4; i++)
+                    if (strstr(stl, fan_names[i])) stalled |= 1 << i;
+                continue;
+            }
             else    sscanf(line, "mode=%15s", mode);
         }
         fclose(f);
     }
     if (update_gui)
-        gui_update_fans(cpu_t, sys_t, rpm, mode[0] ? mode : NULL, cpu_curve, sys_curve);
+        gui_update_fans(cpu_t, sys_t, rpm, stalled, mode[0] ? mode : NULL, cpu_curve, sys_curve);
 
     g_fan_running = running && mode[0];
     g_fan_cpu = cpu_t; g_fan_sys = sys_t;
     g_fan_cpu_pct = cp; g_fan_sys_pct = sp;
     g_fan_crit_cpu = crit_c; g_fan_crit_sys = crit_s;
+    g_fan_stalled = stalled;
     memcpy(g_fan_rpm, rpm, sizeof(g_fan_rpm));
     snprintf(g_fan_mode, sizeof(g_fan_mode), "%s", mode);
     snprintf(g_fan_cpu_curve, sizeof(g_fan_cpu_curve), "%s", cpu_curve);
@@ -355,6 +363,7 @@ static void publish_snapshot(const system_stats_t *sys, const net_stats_t *net,
     g_snap.fan_cpu_temp = g_fan_cpu; g_snap.fan_sys_temp = g_fan_sys;
     g_snap.fan_cpu_pct = g_fan_cpu_pct; g_snap.fan_sys_pct = g_fan_sys_pct;
     g_snap.fan_crit_cpu = g_fan_crit_cpu; g_snap.fan_crit_sys = g_fan_crit_sys;
+    g_snap.fan_stalled = g_fan_stalled;
     memcpy(g_snap.fan_rpm, g_fan_rpm, sizeof(g_snap.fan_rpm));
     snprintf(g_snap.fan_mode, sizeof(g_snap.fan_mode), "%s", g_fan_mode);
     snprintf(g_snap.fan_cpu_curve, sizeof(g_snap.fan_cpu_curve), "%s", g_fan_cpu_curve);

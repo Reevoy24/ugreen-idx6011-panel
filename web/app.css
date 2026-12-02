@@ -58,6 +58,11 @@ select { background: var(--btn); color: var(--text); border: 0.5px solid rgba(25
 .temp { font-size: 24px; font-weight: 500; } .deg { color: var(--muted); }
 .fr { margin-top: 12px; } .frt { display: flex; align-items: baseline; justify-content: space-between; }
 .lbl { color: var(--muted); font-size: 12px; }
+.fr.stalled .lbl, .fr.stalled .rpm { color: var(--red); }
+.fr.stalled .lbl::after { content: " · " attr(data-stall); font-weight: 600; }
+.alert { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(255,69,58,.5);
+  background: rgba(255,69,58,.12); color: var(--red); font-size: 14px; line-height: 1.4; }
+.alert[hidden] { display: none; }
 .rpm { font-size: 18px; font-weight: 500; } .rpm small { color: var(--muted); font-size: 11px; margin-left: 3px; }
 .bar { display: block; height: 6px; margin-top: 6px; background: var(--track); border-radius: 4px; overflow: hidden; }
 .fill { display: block; height: 100%; width: 0%; border-radius: 4px; background: var(--a); transition: width .35s ease; }

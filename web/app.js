@@ -102,10 +102,22 @@ function uptimeStr(sec) {
 // same rule as the panel (gui.c): GB below 1 TB, so a 128 GB drive is not "0.1 TB"
 const sizeStr = (tb) => (tb >= 1 ? tb.toFixed(1) + " TB" : Math.round(tb * 1000) + " GB");
 function metric(k, v) { return `<div class="m"><div class="k">${k}</div><div class="v">${v}</div></div>`; }
-function setBar(id, rpm, dom) {
+function setBar(id, rpm, dom, stalled) {
   setText(id, rpm == null ? "--" : rpm);
   const b = $(id + "-bar");
   if (b) b.style.width = (rpm == null ? 0 : Math.max(0, Math.min(100, (rpm / RPM_MAX[dom]) * 100))) + "%";
+  const row = $(id) && $(id).closest(".fr");
+  if (row) {
+    row.classList.toggle("stalled", !!stalled);
+    const lbl = row.querySelector(".lbl");
+    if (lbl) lbl.dataset.stall = t("stalled");   /* read by the CSS ::after */
+  }
+}
+
+/* "CPU fan 1" / "System fan 2" for the stall warning */
+function fanLabel(name) {
+  const m = /^(cpu|sys)fan(\d)$/.exec(name);
+  return m ? `${t(m[1] === "cpu" ? "cpu" : "system")} · ${t("fan")} ${m[2]}` : name;
 }
 
 function setOnline(on) {
@@ -255,10 +267,16 @@ function render(s) {
   const fan = s.fan || {}, rpm = fan.rpm || {};
   setText("fan-cpu-temp", num(fan.cpu_temp) ?? "--");
   setText("fan-sys-temp", num(fan.sys_temp) ?? "--");
-  setBar("cpufan1", num(rpm.cpufan1), "cpu");
-  setBar("cpufan2", num(rpm.cpufan2), "cpu");
-  setBar("sysfan1", num(rpm.sysfan1), "sys");
-  setBar("sysfan2", num(rpm.sysfan2), "sys");
+  const stalled = Array.isArray(fan.stalled) ? fan.stalled : [];
+  setBar("cpufan1", num(rpm.cpufan1), "cpu", stalled.includes("cpufan1"));
+  setBar("cpufan2", num(rpm.cpufan2), "cpu", stalled.includes("cpufan2"));
+  setBar("sysfan1", num(rpm.sysfan1), "sys", stalled.includes("sysfan1"));
+  setBar("sysfan2", num(rpm.sysfan2), "sys", stalled.includes("sysfan2"));
+  const alertEl = $("fan-alert");
+  if (alertEl) {
+    alertEl.hidden = stalled.length === 0;
+    if (stalled.length) alertEl.textContent = `${t("fan_stalled_alert")} ${stalled.map(fanLabel).join(", ")}. ${t("fan_stalled_hint")}`;
+  }
   setText("cpu-pct", num(fan.cpu_pct) ?? "--");
   setText("sys-pct", num(fan.sys_pct) ?? "--");
   let activeMode = fan.mode;

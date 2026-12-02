@@ -54,7 +54,8 @@ int main(void)
         .wan_max_mbps = 1000,
         .state = &state,
     };
-    i18n_set_language(state.language); /* main.c does this for the daemon */
+    /* MOCK_LANG=de etc. renders another language (the README montage stays "en") */
+    i18n_set_language(getenv("MOCK_LANG") ? getenv("MOCK_LANG") : state.language);
     gui_create_dashboard(&setup);
 
     /* --- mock data, roughly matching the UGOS marketing screens --- */
@@ -122,7 +123,10 @@ int main(void)
     gui_update_clock();
 
     long fan_rpm[4] = { 1410, 1452, 776, 777 };
-    gui_update_fans(62, 44, fan_rpm, "default",
+    /* MOCK_FAN_STALL=1 renders sysfan2 as stalled, to look at the alarm */
+    int stalled = getenv("MOCK_FAN_STALL") ? 1 << 3 : 0;
+    if (stalled) fan_rpm[3] = 0;
+    gui_update_fans(62, 44, fan_rpm, stalled, "default",
                     "0:15,60:15,70:38,78:71,86:100", "0:28,52:28,58:55,63:80,68:100");
 
     pump(10);

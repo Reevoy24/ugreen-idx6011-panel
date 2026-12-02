@@ -597,9 +597,13 @@ static void handle_stats(int fd) {
     /* Failsafe thresholds as reported by ug-fand's status file (configurable
      * via cpu_crit/sys_crit since v1.1.1-beta2); fall back to its built-in
      * defaults when an older ug-fand doesn't publish them. */
-    jappend(&b, ",\"crit\":{\"cpu\":%d,\"sys\":%d}},",
+    jappend(&b, ",\"crit\":{\"cpu\":%d,\"sys\":%d}",
             s.fan_crit_cpu > 0 ? s.fan_crit_cpu : 88,
             s.fan_crit_sys > 0 ? s.fan_crit_sys : 68);
+    jappend(&b, ",\"stalled\":[");
+    for (int i = 0, first = 1; i < 4; i++)
+        if (s.fan_stalled & (1 << i)) { jappend(&b, "%s\"%s\"", first ? "" : ",", rn[i]); first = 0; }
+    jappend(&b, "]},");
 
     jappend(&b, "\"settings\":{\"brightness\":%d,\"backlight_timeout\":%d,\"sleep_brightness\":%d,"
                 "\"leds_on\":%s,\"led_night\":%s,\"clock_24h\":%s,\"language\":",

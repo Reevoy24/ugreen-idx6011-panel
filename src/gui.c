@@ -117,6 +117,7 @@ static lv_obj_t *home_up_val = NULL;
 /* ---- Fans ---- */
 static lv_obj_t *fan_rpm_lbl[4] = {0};   /* cpufan1, cpufan2, sysfan1, sysfan2 */
 static lv_obj_t *fan_rpm_bar[4] = {0};
+static lv_obj_t *fan_name_lbl[4] = {0};  /* "Fan 1", turns red + " - stalled!" on a stall */
 static lv_obj_t *fan_cpu_temp = NULL;
 static lv_obj_t *fan_sys_temp = NULL;
 static lv_obj_t *fan_mode_btn[3] = {0};  /* silent, default, turbo */
@@ -1662,9 +1663,9 @@ static lv_obj_t *fan_group_card(lv_obj_t *cont, const char *title, uint32_t dotc
 }
 
 static void fan_row(lv_obj_t *card, const char *name, uint32_t barcol,
-                    lv_obj_t **rpm_out, lv_obj_t **bar_out)
+                    lv_obj_t **name_out, lv_obj_t **rpm_out, lv_obj_t **bar_out)
 {
-    label_new(card, name, &lv_font_montserrat_14, COL_SUB);
+    *name_out = label_new(card, name, &lv_font_montserrat_14, COL_SUB);
     lv_obj_t *r = row_new(card);
     lv_obj_t *lhs = inline_row(r, 4);
     *rpm_out = label_new(lhs, "--", &lv_font_montserrat_24, COL_TEXT);
@@ -1679,12 +1680,12 @@ static void build_fans(int col)
     lv_obj_t *cont = page_new(col, TR_FANS);
 
     lv_obj_t *cpu = fan_group_card(cont, "CPU", COL_CYAN, &fan_cpu_temp);
-    fan_row(cpu, "Fan 1", COL_CYAN, &fan_rpm_lbl[0], &fan_rpm_bar[0]);
-    fan_row(cpu, "Fan 2", COL_CYAN, &fan_rpm_lbl[1], &fan_rpm_bar[1]);
+    fan_row(cpu, "Fan 1", COL_CYAN, &fan_name_lbl[0], &fan_rpm_lbl[0], &fan_rpm_bar[0]);
+    fan_row(cpu, "Fan 2", COL_CYAN, &fan_name_lbl[1], &fan_rpm_lbl[1], &fan_rpm_bar[1]);
 
     lv_obj_t *sys = fan_group_card(cont, "System", COL_GREEN, &fan_sys_temp);
-    fan_row(sys, "Fan 1", COL_GREEN, &fan_rpm_lbl[2], &fan_rpm_bar[2]);
-    fan_row(sys, "Fan 2", COL_GREEN, &fan_rpm_lbl[3], &fan_rpm_bar[3]);
+    fan_row(sys, "Fan 1", COL_GREEN, &fan_name_lbl[2], &fan_rpm_lbl[2], &fan_rpm_bar[2]);
+    fan_row(sys, "Fan 2", COL_GREEN, &fan_name_lbl[3], &fan_rpm_lbl[3], &fan_rpm_bar[3]);
 
     lv_obj_t *mc = card_new(cont);
     lv_obj_set_flex_flow(mc, LV_FLEX_FLOW_ROW);
@@ -1727,10 +1728,10 @@ static void build_fans(int col)
     lv_obj_set_style_line_rounded(fan_curve_cpu, true, 0);
 }
 
-void gui_update_fans(int cpu_temp, int sys_temp, const long rpm[4], const char *mode,
-                     const char *cpu_curve, const char *sys_curve)
+void gui_update_fans(int cpu_temp, int sys_temp, const long rpm[4], int stalled,
+                     const char *mode, const char *cpu_curve, const char *sys_curve)
 {
-    char buf[24];
+    char buf[48];
     if (fan_cpu_temp) {
         if (cpu_temp > 0) snprintf(buf, sizeof(buf), "%d °C", cpu_temp);
         else              snprintf(buf, sizeof(buf), "-- °C");
@@ -1743,10 +1744,19 @@ void gui_update_fans(int cpu_temp, int sys_temp, const long rpm[4], const char *
     }
     static const int rpm_max[4] = { 2400, 2400, 2200, 2200 };
     for (int i = 0; i < 4; i++) {
+        int bad = (stalled >> i) & 1;
+        if (fan_name_lbl[i]) {
+            /* plain "-": the 14 px font has no U+00B7 middle dot */
+            if (bad) snprintf(buf, sizeof(buf), "Fan %d - %s", (i & 1) + 1, tr(TR_FAN_STALLED));
+            else     snprintf(buf, sizeof(buf), "Fan %d", (i & 1) + 1);
+            lv_label_set_text(fan_name_lbl[i], buf);
+            lv_obj_set_style_text_color(fan_name_lbl[i], lv_color_hex(bad ? COL_RED : COL_SUB), 0);
+        }
         if (fan_rpm_lbl[i]) {
             if (rpm[i] >= 0) snprintf(buf, sizeof(buf), "%ld", rpm[i]);
             else             snprintf(buf, sizeof(buf), "--");
             lv_label_set_text(fan_rpm_lbl[i], buf);
+            lv_obj_set_style_text_color(fan_rpm_lbl[i], lv_color_hex(bad ? COL_RED : COL_TEXT), 0);
         }
         if (fan_rpm_bar[i]) {
             int v = rpm[i] > 0 ? (int)(rpm[i] * 100 / rpm_max[i]) : 0;
@@ -2210,6 +2220,7 @@ void gui_cleanup(void)
     fan_curve_cpu = fan_curve_sys = NULL;
     memset(fan_rpm_lbl, 0, sizeof(fan_rpm_lbl));
     memset(fan_rpm_bar, 0, sizeof(fan_rpm_bar));
+    memset(fan_name_lbl, 0, sizeof(fan_name_lbl));
     memset(fan_mode_btn, 0, sizeof(fan_mode_btn));
     fan_cur_mode = 1;
     fan_mode_tick = 0;

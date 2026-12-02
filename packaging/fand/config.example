@@ -28,6 +28,14 @@ interval=3
 #cpu_crit=88
 #sys_crit=68
 
+# Stalled-fan check (on by default). A fan reading under 100 rpm for 15 s while
+# driven at 20% or more counts as stalled: its group (CPU or system) then runs
+# at 100% and the display and web dashboard show it in red. 0 = off.
+#stall_check=1
+# Try the alarm without touching a fan: the named fan (cpufan1, cpufan2,
+# sysfan1, sysfan2) reads as 0 rpm while this line is set.
+#stall_simulate=sysfan2
+
 # Run even if the DMI product name is not an iDX6011 (NOT recommended —
 # the EC fan registers are specific to these models). Uncomment to force.
 #force=1

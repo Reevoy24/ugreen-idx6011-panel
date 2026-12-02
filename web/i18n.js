@@ -22,6 +22,7 @@ export const STRINGS = {
     edit: "Edit", save: "Save", add_point: "+ Add point", saved: "Saved", deleted: "Deleted", curve_invalid: "Curve: 1–12 points, temp 0–120, speed 0–100, no duplicate temps",
     confirm_restart: "Restart the NAS now?", confirm_shutdown: "Shut down the NAS now?",
     password_prompt: "Password required:", lan_only: "LAN only — do not expose to the internet.", release_notes: "Release notes", whats_new: "What's new", all_releases: "All releases", close: "Close", changelog_error: "Could not load the changelog.",
+    stalled: "stalled", fan_stalled_alert: "Fan not turning:", fan_stalled_hint: "The other fan in its group runs at 100% until it turns again. Check that it is plugged in and nothing blocks it.",
     daemon_offline: "Fan daemon not running",
   },
   de: {
@@ -44,6 +45,7 @@ export const STRINGS = {
     edit: "Bearbeiten", save: "Speichern", add_point: "+ Punkt", saved: "Gespeichert", deleted: "Gelöscht", curve_invalid: "Kurve: 1–12 Punkte, Temp 0–120, Drehzahl 0–100, keine doppelten Temps",
     confirm_restart: "NAS jetzt neu starten?", confirm_shutdown: "NAS jetzt herunterfahren?",
     password_prompt: "Passwort erforderlich:", lan_only: "Nur LAN — nicht ins Internet exponieren.", release_notes: "Versionshinweise", whats_new: "Neuerungen", all_releases: "Alle Releases", close: "Schließen", changelog_error: "Der Changelog konnte nicht geladen werden.",
+    stalled: "steht", fan_stalled_alert: "Lüfter dreht sich nicht:", fan_stalled_hint: "Der andere Lüfter seiner Gruppe läuft auf 100 %, bis er wieder dreht. Prüfe, ob er eingesteckt ist und nichts ihn blockiert.",
     daemon_offline: "Lüfter-Daemon läuft nicht",
   },
   es: {
@@ -59,6 +61,7 @@ export const STRINGS = {
     restart: "Reiniciar", shutdown: "Apagar", confirm: "Confirmar", cancel: "Cancelar",
     confirm_restart: "¿Reiniciar el NAS ahora?", confirm_shutdown: "¿Apagar el NAS ahora?",
     password_prompt: "Se requiere contraseña:", lan_only: "Solo LAN — no exponer a Internet.", release_notes: "Notas de la versión", whats_new: "Novedades", all_releases: "Todas las versiones", close: "Cerrar", changelog_error: "No se pudo cargar el registro de cambios.",
+    stalled: "parado", fan_stalled_alert: "Ventilador sin girar:", fan_stalled_hint: "El otro ventilador de su grupo funciona al 100 % hasta que vuelva a girar. Comprueba que esté conectado y que nada lo bloquee.",
     daemon_offline: "El daemon de ventiladores no está activo",
   },
   fr: {
@@ -74,6 +77,7 @@ export const STRINGS = {
     restart: "Redémarrer", shutdown: "Éteindre", confirm: "Confirmer", cancel: "Annuler",
     confirm_restart: "Redémarrer le NAS maintenant ?", confirm_shutdown: "Éteindre le NAS maintenant ?",
     password_prompt: "Mot de passe requis :", lan_only: "LAN uniquement — ne pas exposer à Internet.", release_notes: "Notes de version", whats_new: "Nouveautés", all_releases: "Toutes les versions", close: "Fermer", changelog_error: "Impossible de charger le journal des modifications.",
+    stalled: "à l’arrêt", fan_stalled_alert: "Ventilateur à l’arrêt :", fan_stalled_hint: "L’autre ventilateur de son groupe tourne à 100 % jusqu’à ce qu’il redémarre. Vérifiez qu’il est branché et que rien ne le bloque.",
     daemon_offline: "Le démon des ventilateurs n'est pas actif",
   },
   pt: {
@@ -89,6 +93,7 @@ export const STRINGS = {
     restart: "Reiniciar", shutdown: "Desligar", confirm: "Confirmar", cancel: "Cancelar",
     confirm_restart: "Reiniciar o NAS agora?", confirm_shutdown: "Desligar o NAS agora?",
     password_prompt: "Senha necessária:", lan_only: "Apenas LAN — não exponha à Internet.", release_notes: "Notas da versão", whats_new: "Novidades", all_releases: "Todas as versões", close: "Fechar", changelog_error: "Não foi possível carregar o registro de alterações.",
+    stalled: "parada", fan_stalled_alert: "Ventoinha parada:", fan_stalled_hint: "A outra ventoinha do grupo funciona a 100% até que ela volte a girar. Verifique se está conectada e se nada a bloqueia.",
     daemon_offline: "O daemon das ventoinhas não está em execução",
   },
   id: {
@@ -104,6 +109,7 @@ export const STRINGS = {
     restart: "Mulai ulang", shutdown: "Matikan", confirm: "Konfirmasi", cancel: "Batal",
     confirm_restart: "Mulai ulang NAS sekarang?", confirm_shutdown: "Matikan NAS sekarang?",
     password_prompt: "Kata sandi diperlukan:", lan_only: "Hanya LAN — jangan ekspos ke internet.", release_notes: "Catatan rilis", whats_new: "Yang baru", all_releases: "Semua rilis", close: "Tutup", changelog_error: "Gagal memuat catatan perubahan.",
+    stalled: "macet", fan_stalled_alert: "Kipas tidak berputar:", fan_stalled_hint: "Kipas lain di grupnya berjalan 100% sampai kipas ini berputar lagi. Periksa apakah terpasang dan tidak ada yang menghalanginya.",
     daemon_offline: "Daemon kipas tidak berjalan",
   },
 };

@@ -60,6 +60,7 @@ static const char *strings[TR_COUNT][LANG_COUNT] = {
     [TR_SILENT]        = { "Leise",                    "Silent",                "Silencioso",               "Silencieux",            "Silencioso",               "Senyap" },
     [TR_MODE_DEFAULT]  = { "Standard",                 "Default",               "Normal",                   "Normal",                "Padrão",                   "Standar" },
     [TR_TURBO]         = { "Turbo",                    "Turbo",                 "Turbo",                    "Turbo",                 "Turbo",                    "Turbo" },
+    [TR_FAN_STALLED]   = { "steht!",                   "stalled!",              "¡parado!",                 "à l'arrêt !",           "parada!",                  "macet!" },
 };
 
 const char *tr(tr_key_t key)

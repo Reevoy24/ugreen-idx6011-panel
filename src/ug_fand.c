@@ -40,6 +40,7 @@
 #include "version.h"
 #include "fand_api.h"     /* optional web dashboard (pulls in the stat collectors) */
 #include "snmp.h"         /* drive temps from a VM's SNMP agent (disk_temp_snmp) */
+#include "fan_stall.h"    /* stalled-fan detection */
 
 /* ---- EC interface ---- */
 #define EC_SC   0x66          /* command / status port */
@@ -65,6 +66,9 @@
 #define REG_NP_SYSFAN1_RPM 0x96
 #define REG_NP_SYSFAN2_RPM 0x98
 #define REG_NP_SYS_EN1     0x9C  /* writes 0x9C..0x9F = both system fans */
+
+/* fan names as the status file, the API and the logs use them (= rpm[] order) */
+static const char *const fan_name[FAN_STALL_N] = { "cpufan1", "cpufan2", "sysfan1", "sysfan2" };
 
 #define EC_DUTY_MAX  198      /* raw EC duty register max (0xC6) = 100% fan */
 #define SPEED_FULL   100      /* fan speed is a percent 0..100 */
@@ -295,6 +299,8 @@ typedef struct {
                                   temperatures of its (passed-through) disks; ug-fand
                                   polls it and keeps disk_temp_file current. "" = off */
     char disk_temp_snmp_community[65]; /* SNMPv2c community, default "public" */
+    int stall_check;           /* 1 = watch for stalled fans (default), 0 = off */
+    int stall_simulate;        /* fan whose tach reads as 0, to try the alarm; -1 = off */
     curve_t cpu[MODE_COUNT];
     curve_t sys[MODE_COUNT];
 } fanconf_t;
@@ -363,6 +369,8 @@ static void config_defaults(fanconf_t *cf, int cli_force) {
     cf->disk_temp_max_age = DEFAULT_DISK_TEMP_MAX_AGE;
     cf->disk_temp_snmp[0] = '\0';
     snprintf(cf->disk_temp_snmp_community, sizeof(cf->disk_temp_snmp_community), "public");
+    cf->stall_check = 1;
+    cf->stall_simulate = -1;
     static const point_t cs[] = {{0,14},{64,14},{74,35},{82,71}, {88,100}};
     static const point_t cd[] = {{0,15},{60,15},{70,38},{78,71}, {86,100}};
     static const point_t ct[] = {{0,25},{55,25},{66,66},{75,93}, {82,100}};
@@ -420,6 +428,11 @@ static void load_config(fanconf_t *cf, int cli_force) {
             snprintf(cf->disk_temp_snmp, sizeof(cf->disk_temp_snmp), "%.63s", val);   /* an IP: 45 chars max */
         } else if (!strcmp(key, "disk_temp_snmp_community")) {
             snprintf(cf->disk_temp_snmp_community, sizeof(cf->disk_temp_snmp_community), "%.64s", val);   /* SNMP_COMMUNITY_MAX */
+        } else if (!strcmp(key, "stall_check")) {
+            cf->stall_check = atoi(val) != 0;
+        } else if (!strcmp(key, "stall_simulate")) {
+            for (int i = 0; i < FAN_STALL_N; i++)
+                if (!strcmp(val, fan_name[i])) cf->stall_simulate = i;
         }
         else if (!strcmp(key, "cpu_silent"))  parse_curve(val, &cf->cpu[MODE_SILENT]);
         else if (!strcmp(key, "cpu_default")) parse_curve(val, &cf->cpu[MODE_DEFAULT]);
@@ -491,7 +504,7 @@ static void fprint_curve(FILE *f, const char *key, const curve_t *c) {
 static void write_status(fan_mode_t mode, int ct, int st,
                          long c1, long c2, long s1, long s2, int cp, int sp,
                          const curve_t *cpu_c, const curve_t *sys_c,
-                         int crit_cpu, int crit_sys) {
+                         int crit_cpu, int crit_sys, int stalled) {
     char tmp[] = STATUS_PATH ".tmp";
     FILE *f = fopen(tmp, "w");
     if (!f) return;
@@ -503,6 +516,11 @@ static void write_status(fan_mode_t mode, int ct, int st,
             crit_cpu, crit_sys);
     fprint_curve(f, "cpu_curve", cpu_c);
     fprint_curve(f, "sys_curve", sys_c);
+    /* comma list of stalled fans, empty while all of them run */
+    fputs("stalled=", f);
+    for (int i = 0, first = 1; i < FAN_STALL_N; i++)
+        if (stalled & (1 << i)) { fprintf(f, "%s%s", first ? "" : ",", fan_name[i]); first = 0; }
+    fputc('\n', f);
     fclose(f);
     rename(tmp, STATUS_PATH);
 }
@@ -631,6 +649,11 @@ int main(int argc, char **argv) {
     int applied_cp = -1, applied_sp = -1; /* last applied speed % */
     int warn_cpu_crit = 0, warn_sys_crit = 0, warn_cpu_read = 0, warn_sys_read = 0;
     int cpu_crit_streak = 0, sys_crit_streak = 0;
+    fan_stall_t stall;
+    memset(&stall, 0, sizeof(stall));
+    int stall_mask = 0;                  /* bit i = fan_name[i] is stalled */
+    int prev_pct[FAN_STALL_N] = { -1, -1, -1, -1 };   /* duty each fan had until this reading */
+    struct timespec last_ts = { 0, 0 };
     while (running) {
         /* hot-reload mode/interval/curves when the config file changes */
         struct stat sb;
@@ -700,30 +723,72 @@ int main(int argc, char **argv) {
         if (applied_sp < 0 || sp == SPEED_FULL || abs(sp - applied_sp) >= SPEED_DEADBAND)
             applied_sp = sp;
 
+        /* A stalled fan's zone runs at 100%: its twin makes up for it, and full
+         * power is the best chance to get it turning again. The deadband state
+         * (applied_*) stays on the curve, so the zone drops straight back once
+         * the fan runs. */
+        int out_cp = (stall_mask & 0x3) ? SPEED_FULL : applied_cp;
+        int out_sp = (stall_mask & 0xC) ? SPEED_FULL : applied_sp;
+
         long rpm[4];        /* cpufan1, cpufan2, sysfan1, sysfan2 (-1 = no such fan) */
         int disp_sp;        /* system-fan speed % actually applied (= np on non-Pro) */
+        int cur_pct[FAN_STALL_N];
         if (g_nonpro) {
             /* One fan zone (2 system fans) cools both CPU and disks, so drive it
              * from whichever demand is higher. */
             int np = applied_cp > applied_sp ? applied_cp : applied_sp;
+            if (stall_mask & 0xC) np = SPEED_FULL;
             set_fan_pair(REG_NP_SYS_EN1, np);   /* writes 0x9C..0x9F = both fans */
             rpm[0] = -1; rpm[1] = -1;           /* no separate CPU fans on the non-Pro */
             rpm[2] = fan_rpm(REG_NP_SYSFAN1_RPM);
             rpm[3] = fan_rpm(REG_NP_SYSFAN2_RPM);
             disp_sp = np;
-            write_status(cf.mode, ct, st_show, 0, 0, rpm[2], rpm[3],
-                         applied_cp, np, &cf.cpu[cf.mode], &cf.sys[cf.mode],
-                         cf.cpu_crit, cf.sys_crit);
+            cur_pct[0] = cur_pct[1] = -1;
+            cur_pct[2] = cur_pct[3] = np;
         } else {
-            set_fan_pair(REG_CPU_EN1, applied_cp);
-            set_fan_pair(REG_SYS_EN1, applied_sp);
+            set_fan_pair(REG_CPU_EN1, out_cp);
+            set_fan_pair(REG_SYS_EN1, out_sp);
             rpm[0] = fan_rpm(REG_CPUFAN1_RPM); rpm[1] = fan_rpm(REG_CPUFAN2_RPM);
             rpm[2] = fan_rpm(REG_SYSFAN1_RPM); rpm[3] = fan_rpm(REG_SYSFAN2_RPM);
-            disp_sp = applied_sp;
-            write_status(cf.mode, ct, st_show, rpm[0], rpm[1], rpm[2], rpm[3],
-                         applied_cp, applied_sp, &cf.cpu[cf.mode], &cf.sys[cf.mode],
-                         cf.cpu_crit, cf.sys_crit);
+            disp_sp = out_sp;
+            cur_pct[0] = cur_pct[1] = out_cp;
+            cur_pct[2] = cur_pct[3] = out_sp;
         }
+        if (cf.stall_simulate >= 0 && rpm[cf.stall_simulate] >= 0)
+            rpm[cf.stall_simulate] = 0;
+
+        /* Stalled-fan check. The tach just read still reflects the duty of the
+         * previous cycle, so judge it against that (prev_pct). */
+        struct timespec now_ts;
+        clock_gettime(CLOCK_MONOTONIC, &now_ts);
+        int dt = last_ts.tv_sec ? (int)(now_ts.tv_sec - last_ts.tv_sec) : 0;
+        last_ts = now_ts;
+        int flipped = 0, new_mask = 0;
+        if (cf.stall_check) {
+            new_mask = fan_stall_update(&stall, rpm, prev_pct, dt, &flipped);
+        } else {
+            memset(&stall, 0, sizeof(stall));
+            flipped = stall_mask;            /* switching the check off clears every alarm */
+        }
+        for (int i = 0; i < FAN_STALL_N; i++) {
+            if (!(flipped & (1 << i))) continue;
+            if (new_mask & (1 << i))
+                fprintf(stderr, "ug-fand: %s reads %ld rpm at %d%% for %d s — fan stalled? "
+                                "%s fans forced to 100%%\n",
+                        fan_name[i], rpm[i], prev_pct[i], STALL_SECS,
+                        i < 2 ? "CPU" : "system");
+            else if (cf.stall_check)
+                fprintf(stderr, "ug-fand: %s is turning again (%ld rpm)\n", fan_name[i], rpm[i]);
+            else
+                fprintf(stderr, "ug-fand: stall check off, %s no longer flagged\n", fan_name[i]);
+        }
+        stall_mask = new_mask;
+        memcpy(prev_pct, cur_pct, sizeof(prev_pct));
+
+        write_status(cf.mode, ct, st_show,
+                     g_nonpro ? 0 : rpm[0], g_nonpro ? 0 : rpm[1], rpm[2], rpm[3],
+                     g_nonpro ? applied_cp : out_cp, disp_sp,
+                     &cf.cpu[cf.mode], &cf.sys[cf.mode], cf.cpu_crit, cf.sys_crit, stall_mask);
 
         /* Publish a snapshot for the web dashboard: the system/net/disk stats
          * (collected here, in the main thread) plus the fan state we just
@@ -747,7 +812,8 @@ int main(int argc, char **argv) {
             snprintf(fs.fan_mode, sizeof(fs.fan_mode), "%s", mode_name(cf.mode));
             fs.fan_cpu_temp = ct;
             fs.fan_sys_temp = st_show;
-            fs.fan_cpu_pct  = applied_cp;
+            fs.fan_cpu_pct  = g_nonpro ? applied_cp : out_cp;
+            fs.fan_stalled  = stall_mask;
             fs.fan_sys_pct  = disp_sp;
             for (int i = 0; i < 4; i++) fs.fan_rpm[i] = rpm[i];
             curve_to_str(fs.fan_cpu_curve, sizeof(fs.fan_cpu_curve), &cf.cpu[cf.mode]);

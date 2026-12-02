@@ -2,6 +2,12 @@
 
 What changed in each ug-paneld release, newest first. The same text is built into the daemon: `ug-paneld --changelog` prints it, and the web dashboard shows it when you click the version in the footer. Releases before v1.7.0 are described on the [releases page](https://github.com/Reevoy24/ugreen-idx6011-panel/releases).
 
+## v1.8.0 — unreleased
+
+- **Stalled-fan alarm:** a fan that stops turning while it should (under 100 rpm for 15 s at 20% speed or more) shows in red on the display and in the web dashboard, and its group runs at 100% so the twin fan makes up for it. Logged in the journal; `stall_check=0` turns it off, `stall_simulate=<fan>` shows the alarm without touching a fan.
+- **APT repository for Proxmox/Debian:** `apt install ug-paneld` once, then new versions come with `apt upgrade`. See the README.
+- ug-paneld and the standalone ug-fand package now refuse to be installed side by side (ug-paneld already includes ug-fand).
+
 ## v1.7.9 — 2026-12-01
 
 - **What's new, built in:** after an update the web dashboard shows what changed, once per browser on the first visit. Click the version in the footer to see it again. The text ships inside ug-paneld, so it works without internet.

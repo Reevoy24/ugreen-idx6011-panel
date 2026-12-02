@@ -89,7 +89,7 @@ default: $(AOBJS) $(COBJS) $(MAINOBJ)
 FAND = ug-fand
 FAND_SRC = src/ug_fand.c src/fand_api.c src/system_stats.c src/net_stats.c src/disk_stats.c src/snmp.c
 fand: $(FAND)
-$(FAND): $(FAND_SRC) include/fand_api.h include/version.h include/disk_stats.h include/snmp.h
+$(FAND): $(FAND_SRC) include/fand_api.h include/version.h include/disk_stats.h include/snmp.h include/fan_stall.h
 	$(CC) -O2 -g0 -Wall -Wextra -Iinclude -pthread -o $(FAND) $(FAND_SRC)
 	@echo "Built $(FAND)"
 
