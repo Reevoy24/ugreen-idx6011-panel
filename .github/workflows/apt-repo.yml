@@ -4,13 +4,15 @@ name: APT repository
 #   https://reevoy24.github.io/ugreen-idx6011-panel
 # so Proxmox/Debian users get new versions with `apt upgrade`.
 #
-# Rebuilt from scratch on every run from the .deb assets of the newest stable
-# ug-paneld and ug-fand releases (betas never go in). Nothing binary is
-# committed: the repository only lives in the Pages deployment.
+# Rebuilt from scratch on every run from the release .deb assets. Two suites:
+#   stable  the newest stable ug-paneld and ug-fand releases
+#   beta    the same plus every published beta (prerelease), so apt picks
+#           whichever is newest and a beta user moves on to the next stable
+# Nothing binary is committed: the repository only lives in the Pages deployment.
 #
-# Runs when a stable release is published (publishing from the gh CLI or the
-# web UI counts; a release created by this repo's own GITHUB_TOKEN would not
-# trigger it), and by hand via workflow_dispatch.
+# Runs when a release (stable or beta) is published or deleted (publishing from
+# the gh CLI or the web UI counts; a release created by this repo's own
+# GITHUB_TOKEN would not trigger it), and by hand via workflow_dispatch.
 #
 # Needs the secret APT_SIGNING_KEY: the armored private key that signs the
 # repository (`gpg --armor --export-secret-keys <fpr>`). Its public half is
@@ -19,7 +21,7 @@ name: APT repository
 
 on:
   release:
-    types: [published]
+    types: [published, deleted]
   workflow_dispatch:
 
 permissions:
@@ -31,11 +33,15 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
+      # The build script comes from the default branch, not from the release's
+      # tag: a deleted release (gh release delete --cleanup-tag) has no tag left
+      # to check out.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Install tools
         run: |
@@ -44,20 +50,24 @@ jobs:
             sudo apt-get install -y apt-utils
           }
 
-      # Keep a few older versions so `apt install ug-paneld=<version>` can
-      # downgrade. Each asset is checked against the release's SHA256SUMS.
-      - name: Download the newest stable release packages
+      # Keep a few older stable versions so `apt install ug-paneld=<version>`
+      # can downgrade. Each asset is checked against the release's SHA256SUMS.
+      # Betas: every published prerelease of the two package lines (betas are
+      # deleted once their stable release is out, so this stays short).
+      - name: Download the release packages
         env:
           GH_TOKEN: ${{ github.token }}
           KEEP: 5
         run: |
-          mkdir debs
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
-                   --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
-          panel=$(echo "$tags" | grep -E '^v[0-9]' | head -n "$KEEP")
-          fand=$(echo "$tags" | grep -E '^ug-fand-v[0-9]' | head -n "$KEEP")
-          for tag in $panel $fand; do
-            dir="dl/$tag"
+          mkdir -p debs/stable debs/beta
+          list=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --exclude-drafts \
+                   --json tagName,isPrerelease --jq '.[] | "\(.tagName) \(.isPrerelease)"')
+          stable=$(echo "$list" | awk '$2 == "false" {print $1}')
+          beta=$(echo "$list" | awk '$2 == "true" {print $1}' | grep -E '^(v|ug-fand-v)[0-9]' || true)
+          panel=$(echo "$stable" | grep -E '^v[0-9]' | head -n "$KEEP")
+          fand=$(echo "$stable" | grep -E '^ug-fand-v[0-9]' | head -n "$KEEP")
+          fetch() {   # tag target-dir...
+            local tag="$1" dir="dl/$1"; shift
             mkdir -p "$dir"
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
                --pattern '*.deb' --pattern SHA256SUMS || true
@@ -66,9 +76,12 @@ jobs:
             else
               echo "::notice::$tag has no SHA256SUMS (built before CI), not checked"
             fi
-            cp "$dir"/*.deb debs/ 2>/dev/null || echo "::warning::$tag has no .deb"
-          done
-          ls -la debs
+            ls "$dir"/*.deb >/dev/null 2>&1 || { echo "::warning::$tag has no .deb"; return 0; }
+            for t in "$@"; do cp "$dir"/*.deb "$t"/; done
+          }
+          for tag in $panel $fand; do fetch "$tag" debs/stable debs/beta; done
+          for tag in $beta; do fetch "$tag" debs/beta; done
+          ls -la debs/stable debs/beta
 
       - name: Import the signing key
         env:
@@ -79,7 +92,7 @@ jobs:
           gpg --list-secret-keys
 
       - name: Build the repository
-        run: tools/build-apt-repo.sh debs site
+        run: tools/build-apt-repo.sh site stable=debs/stable beta=debs/beta
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

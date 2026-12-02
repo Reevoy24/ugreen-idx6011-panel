@@ -64,9 +64,11 @@ apt install ug-paneld
 
 This installs the binary and enables and starts the service. From then on, `apt update && apt upgrade` brings new versions along with the rest of the system. An install made with `dpkg -i` is upgraded the same way once the repository is added.
 
-The repository holds stable releases only (no betas) and is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`. It keeps the last five versions, so you can go back one if a release misbehaves, for example `apt install ug-paneld=1.7.8`. To remove everything: `apt remove ug-paneld`, then delete `/etc/apt/sources.list.d/ug-paneld.list` and `/usr/share/keyrings/ug-paneld.gpg`.
+The repository is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`. It keeps the last five versions, so you can go back one if a release misbehaves, for example `apt install ug-paneld=1.7.8`. To remove everything: `apt remove ug-paneld`, then delete `/etc/apt/sources.list.d/ug-paneld.list` and `/usr/share/keyrings/ug-paneld.gpg`.
 
-If you would rather manage the `i2c-hid-acpi` module yourself, use `stable no-blacklist` instead of `stable main` in the second line. You can also download a release `.deb` and install it without the repository:
+**Betas:** write `beta` instead of `stable` in the second line. You then get beta versions as well as stable ones, always whichever is newest, and once a beta's stable release is out, `apt upgrade` moves you on to it. To go back to stable only, write `stable` again; you stay on the installed beta until the next stable release replaces it.
+
+If you would rather manage the `i2c-hid-acpi` module yourself, use `no-blacklist` instead of `main` at the end of the second line. You can also download a release `.deb` and install it without the repository:
 
 ```bash
 wget https://github.com/Reevoy24/ugreen-idx6011-panel/releases/download/v1.7.9/ug-paneld_1.7.9_amd64.deb
