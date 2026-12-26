@@ -15,7 +15,17 @@ export UG_PANELD_STATE="$PERSIST/state.json"
 # Mirror panel/web fan-mode + curve edits to the flash copy too, so they survive
 # a reboot (start.sh restores /etc/ug-fand/config from $PERSIST/fand-config below).
 [ -f "$PERSIST/ug-fand" ] && export UG_FAND_PERSIST="$PERSIST/fand-config"
-[ -f "$PERSIST/wallpaper.png" ] && cp -f "$PERSIST/wallpaper.png" /etc/ug-paneld/wallpaper.png
+# The uploaded wallpaper lives here too, /etc is rebuilt at every boot. Take over
+# one that an older version left in /etc.
+export UG_PANELD_WP_CUSTOM="$PERSIST/wallpaper.png"
+OLD_WP=/etc/ug-paneld/wallpaper.png
+if [ -f "$OLD_WP" ]; then
+    if [ ! -f "$UG_PANELD_WP_CUSTOM" ] || [ "$OLD_WP" -nt "$UG_PANELD_WP_CUSTOM" ]; then
+        cp -f "$OLD_WP" "$UG_PANELD_WP_CUSTOM" && rm -f "$OLD_WP"
+    else
+        rm -f "$OLD_WP"
+    fi
+fi
 # serve the built-in wallpapers + web dashboard straight from the flash dir
 # (no /usr/share copy needed)
 [ -d "$PERSIST/wallpapers" ] && export UG_PANELD_WP_DIR="$PERSIST/wallpapers"
@@ -73,6 +83,7 @@ if [ -f "$PERSIST/ug-fand" ]; then
     # emhttpd's disks.ini (no SMART traffic, spun-down drives stay asleep)
     modprobe drivetemp 2>/dev/null
     pkill -x ug-fand 2>/dev/null && sleep 1
-    nohup /usr/local/bin/ug-fand >/var/log/ug-fand.log 2>&1 &
+    # --supervise: started again if it crashes
+    nohup /usr/local/bin/ug-fand --supervise >/var/log/ug-fand.log 2>&1 &
     echo "ug-fand started (log: /var/log/ug-fand.log)"
 fi

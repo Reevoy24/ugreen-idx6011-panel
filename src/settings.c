@@ -43,6 +43,17 @@ static int json_get_str(const char *json, const char *key, char *buf, size_t buf
     return 0;
 }
 
+/* Bring hand-written values into range, from config.json as well as state.json. */
+static void clamp_state(ui_state_t *st)
+{
+    if (st->brightness < 0) st->brightness = 0;
+    if (st->brightness > 100) st->brightness = 100;
+    if (st->backlight_timeout < 0) st->backlight_timeout = 0;   /* never */
+    if (st->backlight_timeout > BACKLIGHT_TIMEOUT_MAX) st->backlight_timeout = BACKLIGHT_TIMEOUT_MAX;
+    if (st->sleep_brightness < 0) st->sleep_brightness = 0;
+    if (st->sleep_brightness > 100) st->sleep_brightness = 100;
+}
+
 void settings_load(ui_state_t *st, const config_t *cfg)
 {
     const char *env = getenv("UG_PANELD_STATE");
@@ -64,7 +75,7 @@ void settings_load(ui_state_t *st, const config_t *cfg)
              cfg->storage_path[0] ? cfg->storage_path : "/");
 
     FILE *fp = fopen(g_state_path, "r");
-    if (!fp) return;
+    if (!fp) { clamp_state(st); return; }
 
     char json[512];
     size_t n = fread(json, 1, sizeof(json) - 1, fp);
@@ -86,11 +97,7 @@ void settings_load(ui_state_t *st, const config_t *cfg)
     json_get_str(json, "storage_path", st->storage_path, sizeof(st->storage_path));
     if (!st->storage_path[0]) snprintf(st->storage_path, sizeof(st->storage_path), "/");
 
-    if (st->brightness < 0) st->brightness = 0;
-    if (st->brightness > 100) st->brightness = 100;
-    if (st->backlight_timeout < 0) st->backlight_timeout = 0;
-    if (st->sleep_brightness < 0) st->sleep_brightness = 0;
-    if (st->sleep_brightness > 100) st->sleep_brightness = 100;
+    clamp_state(st);
     st->leds_on = !!st->leds_on;
     st->led_night = !!st->led_night;
 }

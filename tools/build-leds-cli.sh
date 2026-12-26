@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the statically-linked ugreen_leds_cli from klein0r's fork for the
 # TrueNAS/Unraid LED tarballs. Pinned to the commit reviewed in this repo's
-# LED work (the same code the Proxmox setup script builds on the NAS).
+# LED work, the same one tools/setup-ugreen-leds.sh builds on Proxmox (REPO_PIN).
 # Build only — nothing is executed.
 #
 # Runs both locally (WSL) and in CI; the release workflow calls it before

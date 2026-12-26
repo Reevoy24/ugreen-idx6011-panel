@@ -6,6 +6,7 @@ set -e
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 cd "$REPO"
+. packaging/deb-scripts.sh
 # Version: an explicit arg wins; otherwise derive it from include/version.h
 # (the single source shown in the web UI), turning a "-betaN" suffix into
 # "~betaN" so dpkg orders the beta before the release.
@@ -38,8 +39,8 @@ build_deb() {
     chmod 644 "$stage/lib/systemd/system/ug-paneld.service" \
               "$stage/lib/systemd/system/ug-fand.service"
 
-    cp packaging/fand/config.example "$stage/etc/ug-fand/config"
-    chmod 644 "$stage/etc/ug-fand/config"
+    cp packaging/fand/config.example "$stage/etc/ug-fand/config.example"
+    chmod 644 "$stage/etc/ug-fand/config.example"
 
     mkdir -p "$stage/usr/share/ug-paneld/wallpapers"
     cp packaging/wallpapers/*.png "$stage/usr/share/ug-paneld/wallpapers/"
@@ -54,15 +55,12 @@ build_deb() {
     cp packaging/config.json.example "$stage/etc/ug-paneld/config.json.example"
     chmod 644 "$stage/etc/ug-paneld/config.json.example"
 
-    # keep the user's fan config across upgrades
-    printf "/etc/ug-fand/config\n" > "$stage/DEBIAN/conffiles"
-
     local desc_extra=""
     if [ "$blacklist" = "yes" ]; then
         mkdir -p "$stage/etc/modprobe.d"
         echo "blacklist i2c_hid_acpi" > "$stage/etc/modprobe.d/no-i2c-hid.conf"
         desc_extra=" Blacklists i2c-hid-acpi to free the touchscreen."
-        printf "/etc/modprobe.d/no-i2c-hid.conf\n" >> "$stage/DEBIAN/conffiles"
+        printf "/etc/modprobe.d/no-i2c-hid.conf\n" > "$stage/DEBIAN/conffiles"
     fi
 
     cat > "$stage/DEBIAN/control" <<CTRL
@@ -77,30 +75,7 @@ Description: Front panel display + fan control for Ugreen iDX6011 Pro NAS
  fan monitoring and control, all from userspace.${desc_extra}
 CTRL
 
-    cat > "$stage/DEBIAN/postinst" <<'SCRIPT'
-#!/bin/sh
-# Seed a full, editable config on a fresh install (never overwrite an existing one).
-[ -f /etc/ug-paneld/config.json ] || cp /etc/ug-paneld/config.json.example /etc/ug-paneld/config.json 2>/dev/null || true
-systemctl daemon-reload
-for s in ug-paneld ug-fand; do
-    systemctl enable "$s" 2>/dev/null || true
-    systemctl restart "$s" 2>/dev/null || true
-done
-echo "ug-paneld + ug-fand installed and (re)started."
-# what changed in this version (built into the binary)
-echo
-/usr/bin/ug-paneld --changelog 2>/dev/null || true
-SCRIPT
-    chmod 755 "$stage/DEBIAN/postinst"
-
-    cat > "$stage/DEBIAN/prerm" <<'SCRIPT'
-#!/bin/sh
-for s in ug-paneld ug-fand; do
-    systemctl stop "$s" 2>/dev/null || true
-    systemctl disable "$s" 2>/dev/null || true
-done
-SCRIPT
-    chmod 755 "$stage/DEBIAN/prerm"
+    write_deb_scripts "$stage" ug-paneld "ug-paneld ug-fand" "1.8.0~beta1"
 
     dpkg-deb --build --root-owner-group "$stage" "$REPO/${pkg}.deb"
     rm -rf "$stage"

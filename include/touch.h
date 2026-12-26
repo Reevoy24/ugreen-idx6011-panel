@@ -20,8 +20,6 @@ int touch_init(const char *i2c_bus);
 /* Single I2C reader: refreshes the cached touch state. Called by the LVGL
  * input device while awake and by the main loop while the screen sleeps. */
 int touch_poll(void);              /* returns 1 while touched */
-uint16_t touch_get_x(void);
-uint16_t touch_get_y(void);
 uint32_t touch_last_activity(void); /* custom_tick_get() ms of last contact */
 
 /* Register the touchscreen as an LVGL pointer device (after display init). */

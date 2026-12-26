@@ -38,7 +38,6 @@ void leds_get_colors(leds_colors_t *out);
 int  leds_set_colors(const leds_colors_t *c);  /* 0 ok */
 
 int  leds_init(const char *night_start, const char *night_end); /* 1 = controllable */
-int  leds_available(void);
 
 /* Apply the persisted user state once at daemon start. */
 void leds_startup(int user_on, int night_enabled);

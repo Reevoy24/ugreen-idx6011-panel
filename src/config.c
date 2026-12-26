@@ -180,6 +180,8 @@ int config_load(config_t *config) {
     fclose(fp);
 
     json_get_int(json, "poll_rate", &config->poll_rate);
+    if (config->poll_rate < 1) config->poll_rate = 1;
+    if (config->poll_rate > 60) config->poll_rate = 60;
     json_get_int(json, "disk_interval", &config->disk_interval);
     /* keep drive-temp polling low-frequency even on a typo'd config: each poll
      * is real SMART traffic outside Unraid */

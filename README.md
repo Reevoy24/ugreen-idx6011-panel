@@ -95,7 +95,7 @@ tar xzf ug-paneld_1.7.9_unraid_amd64.tar.gz && cd ug-paneld
 sh install.sh
 ```
 
-After installing, the dashboard appears on the display and the Fan control page works right away. To run the daemon as a different user or build it yourself, see [Build from source](#build-from-source). Set up the [front LEDs](#front-panel-leds) next if you want them.
+After installing, the dashboard appears on the display and the Fan control page works right away. To build it yourself, see [Build from source](#build-from-source). Set up the [front LEDs](#front-panel-leds) next if you want them.
 
 > [!IMPORTANT]
 > **Display stays black on a Pro unit?** Newer iDX6011 Pro revisions boot with a dead internal panel when the firmware starts the OS through the generic **"UEFI OS"** boot entry. One-time fix, confirmed on real hardware: in the BIOS boot order, put your OS's **own boot-manager entry** first instead of "UEFI OS". That entry is **"Linux Boot Manager"** (systemd-boot) on Proxmox and the Unraid USB stick's UEFI entry on Unraid. On Unraid the stick must be (and stay) plugged in, since its boot entry only exists while the stick is present. Full background in [Troubleshooting](#troubleshooting).
@@ -269,6 +269,8 @@ sys_default=0:28,52:28,58:55,63:80,68:100
 
 The three modes are temperature-to-speed curves, from silent (quietest) to turbo (coolest). The `cpu_*` curves follow the CPU temperature, the `sys_*` curves follow the disk/NVMe temperature. The reading is smoothed and a speed deadband is applied, so the fans hold a steady speed instead of hunting on brief CPU spikes. A thermal failsafe forces full speed above the critical thresholds (88 °C CPU, 68 °C disks — overridable with `cpu_crit` / `sys_crit`), and a missing temperature reading is treated as "full", so a broken sensor never silences the fans.
 
+**If ug-fand crashes,** it starts again by itself after a few seconds: on Proxmox through systemd, on TrueNAS and Unraid from ug-paneld v1.8.0 / ug-fand v1.2.0 on. There you see two `ug-fand` processes, one watching the other, and `/var/log/ug-fand.log` records each crash.
+
 **Stalled fans.** ug-fand also watches the fans themselves. A fan that reads under 100 rpm for 15 seconds while it is driven at 20% or more counts as stalled: a dead fan, a pulled cable or something blocking it. ug-fand then runs that fan's group (CPU or system) at 100%, so its twin makes up for it and the stalled fan gets full power to start again. The fan shows in red on the display's Fans page and in the web dashboard, and the journal (`journalctl -u ug-fand`, or `/var/log/ug-fand.log` on TrueNAS/Unraid) records when it stopped and when it turned again. A fan that is slower than its start threshold at a very low curve floor is not judged, so a quiet curve never trips it. `stall_check=0` turns the check off. To see what an alarm looks like without touching a fan, add `stall_simulate=sysfan2` (or `cpufan1`, `cpufan2`, `sysfan1`) to the config: that fan then reads as 0 rpm and the alarm trips after 15 seconds. Remove the line to end it.
 
 For NVMe drives the temperature used is the drive's **Composite** sensor — the value the manufacturer's own warning/critical thresholds are specified against. Vendor-specific secondary sensors (some controller dies idle at 75 °C+) are ignored, so a hot-running controller no longer pins the fans at 100%.
@@ -290,7 +292,7 @@ sys_default=0:28,56:28,60:55,64:80,68:100   # quiet up to 56 °C, then ramp
 Delete a curve line to fall back to the built-in default.
 
 > [!NOTE]
-> On TrueNAS and Unraid the system area is rebuilt every boot, so `/etc/ug-fand/config` is re-synced at boot from the copy on your pool or flash drive. With the **bundled install**, a mode or curve change made on the panel or web UI is mirrored back to that copy (`<install-dir>/fand-config`), so it survives a reboot. For the **standalone fan-only daemon** (no panel), edit the pool copy directly (`/mnt/<pool>/ug-fand/config`) and re-run its `start.sh`.
+> On TrueNAS and Unraid the system area is rebuilt every boot, so `/etc/ug-fand/config` is re-synced at boot from the copy on your pool or flash drive. A mode or curve change made on the panel or web UI is mirrored back to that copy, so it survives a reboot. To edit by hand, change the copy and re-run its `start.sh`: `<install-dir>/fand-config` with the bundled install, `<install-dir>/config` with the standalone fan-only daemon.
 
 
 ### Drives the host cannot see
@@ -415,7 +417,7 @@ Add these two keys to `/etc/ug-paneld/config.json` (on TrueNAS and Unraid, edit 
 
 * **Drive bays:** the Storage section shows the six front bays with the drive in each (model, size, temperature), matched to the bay by its SATA controller port. With the [front LEDs](#front-panel-leds) set up, clicking a bay blinks its LED blue for 10 seconds (`led_identify_secs`), so you can find a drive before you pull it (`POST /api/leds/identify` with `{"bay":N}`).
 * **Monitoring is open** on the LAN. **Changing settings or fan mode** needs the password when `api_password` is set. **Restart and shutdown always need it** and are refused entirely when no password is set.
-* The legacy `GET/POST /backlight` endpoint still works (Home Assistant, see below).
+* The legacy `GET/POST /backlight` endpoint still works (Home Assistant, see below). **It never asks for the password**, so anyone on the LAN can switch the backlight or change its brightness.
 * **Page does not load from another device, but `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/` on the NAS prints `200`?** Then a firewall is in the way, most often the Proxmox firewall: once it is enabled it only lets its own services through. Allow the port from your LAN only, under *Datacenter → (node) → Firewall → Add*: direction `in`, action `ACCEPT`, protocol `tcp`, dest. port `8080`, source your LAN (e.g. `192.168.178.0/24`). Or add it to `/etc/pve/nodes/<node>/host.fw` under `[RULES]`:
 
   ```
@@ -528,7 +530,7 @@ Settings you change on the display or in the web UI (brightness, timeout, wallpa
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `poll_rate` | `2` | How often to poll system stats (seconds) |
+| `poll_rate` | `2` | How often to poll system stats (seconds, 1 to 60) |
 | `disk_interval` | `30` | How often to poll drive temperatures (seconds, 5-3600). On Unraid they come from emhttpd's `disks.ini` (no disk I/O, spun-down drives stay asleep); elsewhere every poll is a real SMART query per drive (`drivetemp`), which audibly unparks HDD heads — hence the separate, slower clock |
 | `brightness` | `100` | Backlight brightness (1-100) |
 | `backlight_timeout` | `30` | Seconds before the screen sleeps (0 = never) |

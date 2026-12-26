@@ -41,6 +41,19 @@ CSRCS += ./src/api.c
 CSRCS += ./src/button.c
 CSRCS += ./src/changelog.c
 
+# LVGL is an unmodified submodule; our fix for it lives in patches/. Applied here
+# so that every build has it, a fresh CI checkout included. Checked on each run
+# instead of with a stamp file: a submodule update puts the original back.
+DRM_SRC = $(LVGL_DIR)/lvgl/src/drivers/display/drm/lv_linux_drm.c
+DRM_PATCH = patches/lvgl-drm-free-crtc.patch
+drm_patched = $(shell grep -q fallback_crtc_id $(DRM_SRC) && echo yes)
+ifneq ($(drm_patched),yes)
+$(info $(shell patch -d $(LVGL_DIR)/lvgl -p1 -N --no-backup-if-mismatch -r - < $(DRM_PATCH) 2>&1))
+ifneq ($(drm_patched),yes)
+$(error $(DRM_PATCH) does not apply to $(DRM_SRC))
+endif
+endif
+
 # Include LVGL build files (v9 includes drivers)
 include $(LVGL_DIR)/lvgl/lvgl.mk
 
@@ -89,7 +102,7 @@ default: $(AOBJS) $(COBJS) $(MAINOBJ)
 FAND = ug-fand
 FAND_SRC = src/ug_fand.c src/fand_api.c src/system_stats.c src/net_stats.c src/disk_stats.c src/snmp.c
 fand: $(FAND)
-$(FAND): $(FAND_SRC) include/fand_api.h include/version.h include/disk_stats.h include/snmp.h include/fan_stall.h
+$(FAND): $(FAND_SRC) include/fand_api.h include/version.h include/disk_stats.h include/snmp.h include/fan_stall.h include/fand_config.h
 	$(CC) -O2 -g0 -Wall -Wextra -Iinclude -pthread -o $(FAND) $(FAND_SRC)
 	@echo "Built $(FAND)"
 

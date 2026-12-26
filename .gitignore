@@ -10,10 +10,18 @@ build/
 # Third-party binary staged for the LED tarballs (see build-leds-tarballs.sh)
 packaging/leds/ugreen_leds_cli
 
-# Local hardware analysis artifacts
+# Local hardware analysis / reverse-engineering artifacts (never commit)
 vbt.bin
 vbt-decoded.txt
 ec-dump-*.txt
+ec_*.txt
+re-notes/
 vbt-analyze.sh
 mockups/
 render-mock
+# UGOS proprietary module + ACPI dumps (RE scratch — do NOT commit)
+*.ko
+*.ko.zst
+*.ko.xz
+DSDT.aml
+*.dsl

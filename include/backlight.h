@@ -2,7 +2,6 @@
 #define BACKLIGHT_H
 
 int backlight_init(void);
-void backlight_on(void);
 void backlight_off(void);
 void backlight_set(int percent);
 /* Like backlight_set but returns the EC write result: 0 = the EC accepted the

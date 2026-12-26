@@ -36,11 +36,13 @@
 #include <sys/io.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <pthread.h>
 #include "version.h"
 #include "fand_api.h"     /* optional web dashboard (pulls in the stat collectors) */
 #include "snmp.h"         /* drive temps from a VM's SNMP agent (disk_temp_snmp) */
 #include "fan_stall.h"    /* stalled-fan detection */
+#include "fand_config.h"  /* writing one key back to the config */
 
 /* ---- EC interface ---- */
 #define EC_SC   0x66          /* command / status port */
@@ -87,6 +89,10 @@ static const char *const fan_name[FAN_STALL_N] = { "cpufan1", "cpufan2", "sysfan
 #define CONFIG_PATH    "/etc/ug-fand/config"
 #define STATUS_DIR     "/run/ug-fand"
 #define STATUS_PATH    "/run/ug-fand/status"
+#define INSTANCE_LOCK  "/run/ug-fand/lock"
+/* A restart may overlap: the old daemon first finishes its SNMP poll and its
+ * last web request. Giving up too early would leave no daemon at all. */
+#define INSTANCE_WAIT_SECS 20
 
 static volatile sig_atomic_t running = 1;
 static int lock_fd = -1;
@@ -501,18 +507,20 @@ static void fprint_curve(FILE *f, const char *key, const curve_t *c) {
     fputc('\n', f);
 }
 
-static void write_status(fan_mode_t mode, int ct, int st,
+static void write_status(fan_mode_t mode, int interval, int ct, int st,
                          long c1, long c2, long s1, long s2, int cp, int sp,
                          const curve_t *cpu_c, const curve_t *sys_c,
                          int crit_cpu, int crit_sys, int stalled) {
     char tmp[] = STATUS_PATH ".tmp";
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "mode=%s\ncpu_temp=%d\nsys_temp=%d\n"
+    /* interval: how often this file is rewritten, so the panel can tell a
+     * daemon that died from one that polls slowly */
+    fprintf(f, "mode=%s\ninterval=%d\ncpu_temp=%d\nsys_temp=%d\n"
                "cpufan1=%ld\ncpufan2=%ld\nsysfan1=%ld\nsysfan2=%ld\n"
                "cpu_pct=%d\nsys_pct=%d\n"
                "crit_cpu=%d\ncrit_sys=%d\n",
-            mode_name(mode), ct, st, c1, c2, s1, s2, cp, sp,
+            mode_name(mode), interval, ct, st, c1, c2, s1, s2, cp, sp,
             crit_cpu, crit_sys);
     fprint_curve(f, "cpu_curve", cpu_c);
     fprint_curve(f, "sys_curve", sys_c);
@@ -536,52 +544,21 @@ static void curve_to_str(char *buf, size_t sz, const curve_t *c) {
 
 /* ---- config write-back (for the web dashboard's fan-mode/curve POST) ----
  * Only the web API thread writes the config; the main loop only reads it (and
- * hot-reloads on mtime change). Atomic temp+rename so the reader never sees a
- * torn file; a mutex guards against a (theoretical) concurrent writer. */
-static int fand_write_lines(const char *path, char lines[][256], int n) {
-    char tmp[256];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *w = fopen(tmp, "w");
-    if (!w) return -1;
-    for (int i = 0; i < n; i++) fputs(lines[i], w);
-    if (fclose(w) != 0) return -1;
-    return rename(tmp, path) == 0 ? 0 : -1;
-}
-
+ * hot-reloads on mtime change). The mutex guards against a (theoretical)
+ * concurrent writer. */
 int fand_config_set(const char *key, const char *value) {
     static pthread_mutex_t cfg_lock = PTHREAD_MUTEX_INITIALIZER;
-    char lines[64][256];
-    int n = 0, found = 0, rc;
-    size_t klen = strlen(key);
-
+    /* TrueNAS/Unraid: /etc is ephemeral and start.sh restores the config from
+     * the persistent pool/flash copy on boot, so mirror web edits there too
+     * (UG_FAND_PERSIST). Unset on Proxmox (.deb) -> no-op. */
+    const char *persist = getenv("UG_FAND_PERSIST");
     pthread_mutex_lock(&cfg_lock);
-    FILE *f = fopen(CONFIG_PATH, "r");
-    if (f) {
-        while (n < 64 && fgets(lines[n], sizeof(lines[n]), f)) {
-            if (strncmp(lines[n], key, klen) == 0 && lines[n][klen] == '=') {
-                snprintf(lines[n], sizeof(lines[n]), "%s=%s\n", key, value);
-                found = 1;
-            }
-            n++;
-        }
-        fclose(f);
-    }
-    if (!found && n < 64) {
-        snprintf(lines[n], sizeof(lines[n]), "%s=%s\n", key, value);
-        n++;
-    }
-    rc = fand_write_lines(CONFIG_PATH, lines, n);
-    if (rc == 0) {
-        /* TrueNAS/Unraid: /etc is ephemeral and start.sh restores the config from
-         * the persistent pool/flash copy on boot, so mirror web edits there too
-         * (UG_FAND_PERSIST). Unset on Proxmox (.deb) -> no-op. */
-        const char *persist = getenv("UG_FAND_PERSIST");
-        if (persist && *persist && fand_write_lines(persist, lines, n) != 0)
-            fprintf(stderr, "ug-fand: cannot mirror config to %s (not reboot-persistent)\n", persist);
-    }
+    int rc = fand_config_update(CONFIG_PATH, persist, key, value);
     pthread_mutex_unlock(&cfg_lock);
-    if (rc) fprintf(stderr, "ug-fand: cannot write %s\n", CONFIG_PATH);
-    return rc;
+    if (rc > 0)
+        fprintf(stderr, "ug-fand: cannot mirror config to %s (not reboot-persistent)\n", persist);
+    if (rc < 0) fprintf(stderr, "ug-fand: cannot write %s\n", CONFIG_PATH);
+    return rc < 0 ? -1 : 0;
 }
 
 /* ---- safety ---- */
@@ -598,21 +575,113 @@ static int dmi_is_supported(void) {
 
 static void on_signal(int s) { (void)s; running = 0; }
 
+/* Only one daemon may drive the fans: two would write different speeds in
+ * turn, and the one that exits leaves the 70% failsafe behind. Held for the
+ * whole process lifetime; the kernel drops it on any kind of exit. Returns 0
+ * when we may run. A lock that cannot be created is no reason not to cool. */
+static int instance_lock(const char *path, int wait_secs) {
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        fprintf(stderr, "ug-fand: warning: cannot open %s (%s) — not checking for a second instance\n",
+                path, strerror(errno));
+        return 0;
+    }
+    for (int i = 0; running; i++) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return 0;
+        if (errno != EWOULDBLOCK && errno != EINTR) return 0;   /* no flock here */
+        if (i >= wait_secs) break;
+        if (i == 0)
+            fprintf(stderr, "ug-fand: another ug-fand is running, waiting up to %d s for it to stop\n",
+                    wait_secs);
+        sleep(1);
+    }
+    close(fd);
+    return -1;
+}
+
+/* --supervise: the start scripts on TrueNAS and Unraid use it, as no service
+ * manager restarts the daemon there. Runs the daemon as a child and starts it
+ * again when a signal killed it (a crash, the OOM killer). A normal exit is
+ * final: it was asked to stop, or it cannot run here. Both processes are called
+ * ug-fand, so `pkill -x ug-fand` stops them together.
+ * Returns -1 in the child, which goes on as the daemon; in the parent the exit
+ * code once the daemon is done for good. */
+#define RESTART_DELAY     2    /* s; doubled while it keeps dying within a minute */
+#define RESTART_DELAY_MAX 60
+
+static volatile sig_atomic_t sup_child = 0, sup_stop = 0;
+
+static void sup_signal(int s) {
+    (void)s;
+    sup_stop = 1;
+    if (sup_child > 0) kill((pid_t)sup_child, SIGTERM);
+}
+
+static int supervise(void) {
+    struct sigaction sa = { .sa_handler = sup_signal }, old_term, old_int;
+    sigset_t block, old;
+    sigemptyset(&block);
+    sigaddset(&block, SIGTERM);
+    sigaddset(&block, SIGINT);
+    sigaction(SIGTERM, &sa, &old_term);
+    sigaction(SIGINT, &sa, &old_int);
+
+    int delay = RESTART_DELAY;
+    while (!sup_stop) {
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        /* a stop between fork() and storing the pid must still reach the child */
+        sigprocmask(SIG_BLOCK, &block, &old);
+        pid_t pid = fork();
+        if (pid == 0) {
+            sigaction(SIGTERM, &old_term, NULL);
+            sigaction(SIGINT, &old_int, NULL);
+            sigprocmask(SIG_SETMASK, &old, NULL);
+            return -1;
+        }
+        sup_child = pid;
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        if (pid < 0) {
+            fprintf(stderr, "ug-fand: fork failed (%s), running unsupervised\n", strerror(errno));
+            sigaction(SIGTERM, &old_term, NULL);
+            sigaction(SIGINT, &old_int, NULL);
+            return -1;
+        }
+
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+        sup_child = 0;
+        if (WIFEXITED(st)) return WEXITSTATUS(st);
+        int sig = WTERMSIG(st);
+        if (sup_stop || sig == SIGTERM || sig == SIGINT) return 0;
+
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (t1.tv_sec - t0.tv_sec >= 60) delay = RESTART_DELAY;
+        fprintf(stderr, "ug-fand: the daemon died (%s), starting it again in %d s\n",
+                strsignal(sig), delay);
+        for (int i = 0; i < delay && !sup_stop; i++) sleep(1);
+        delay = delay * 2 > RESTART_DELAY_MAX ? RESTART_DELAY_MAX : delay * 2;
+    }
+    return 0;
+}
+
 /* Command-line options, answered before the daemon touches the EC. An unknown
  * option is an error rather than ignored: before, `ug-fand --version` silently
  * started a second daemon next to the one already driving the fans.
  * Returns -1 when the daemon should start. */
-static int handle_args(int argc, char **argv, int *cli_force) {
+static int handle_args(int argc, char **argv, int *cli_force, int *cli_supervise) {
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--force")) { *cli_force = 1; continue; }
+        if (!strcmp(a, "--supervise")) { *cli_supervise = 1; continue; }
         if (!strcmp(a, "--version")) {
             printf("ug-fand %s\n", UG_FAND_VERSION);
             return 0;
         }
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            puts("Usage: ug-fand [--force | --version | --help]\n"
-                 "  --force    run even if DMI does not report an iDX6011\n"
+            puts("Usage: ug-fand [--force] [--supervise] | --version | --help\n"
+                 "  --force      run even if DMI does not report an iDX6011\n"
+                 "  --supervise  start the daemon again if it crashes (systems without systemd units)\n"
                  "Without options it runs the fan daemon (normally started by its service).");
             return 0;
         }
@@ -623,9 +692,10 @@ static int handle_args(int argc, char **argv, int *cli_force) {
 }
 
 int main(int argc, char **argv) {
-    int cli_force = 0;
-    int rc = handle_args(argc, argv, &cli_force);
+    int cli_force = 0, cli_supervise = 0;
+    int rc = handle_args(argc, argv, &cli_force, &cli_supervise);
     if (rc >= 0) return rc;
+    if (cli_supervise && (rc = supervise()) >= 0) return rc;
 
     fanconf_t cf;
     load_config(&cf, cli_force);
@@ -653,6 +723,11 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
 
+    if (instance_lock(INSTANCE_LOCK, INSTANCE_WAIT_SECS) != 0) {
+        if (running) fprintf(stderr, "ug-fand: already running, not starting a second one\n");
+        return running ? 1 : 0;
+    }
+
     fprintf(stderr, "ug-fand %s: started, mode=%s, interval=%ds, disk_interval=%ds, model=%s\n",
             UG_FAND_VERSION, mode_name(cf.mode), cf.interval, cf.disk_interval,
             g_nonpro ? "iDX6011 non-Pro (2 sys fans @ 0x9C)" : "iDX6011 Pro (4 fans @ 0xB0)");
@@ -665,7 +740,8 @@ int main(int argc, char **argv) {
     if (cf.api_port > 0)
         web_on = (fand_api_start(cf.api_port, cf.api_password) == 0);
 
-    time_t cfg_mtime = 0;
+    struct stat cfg_seen;
+    memset(&cfg_seen, 0, sizeof(cfg_seen));
     disk_stats_t web_disks;              /* throttled per-drive stats for the web snapshot */
     memset(&web_disks, 0, sizeof(web_disks));
     time_t web_disks_ts = 0;
@@ -681,8 +757,7 @@ int main(int argc, char **argv) {
     while (running) {
         /* hot-reload mode/interval/curves when the config file changes */
         struct stat sb;
-        if (stat(CONFIG_PATH, &sb) == 0 && sb.st_mtime != cfg_mtime) {
-            cfg_mtime = sb.st_mtime;
+        if (stat(CONFIG_PATH, &sb) == 0 && fand_config_changed(&sb, &cfg_seen)) {
             fan_mode_t prev = cf.mode;
             load_config(&cf, cli_force);
             if (cf.mode != prev)
@@ -809,7 +884,7 @@ int main(int argc, char **argv) {
         stall_mask = new_mask;
         memcpy(prev_pct, cur_pct, sizeof(prev_pct));
 
-        write_status(cf.mode, ct, st_show,
+        write_status(cf.mode, cf.interval, ct, st_show,
                      g_nonpro ? 0 : rpm[0], g_nonpro ? 0 : rpm[1], rpm[2], rpm[3],
                      g_nonpro ? applied_cp : out_cp, disp_sp,
                      &cf.cpu[cf.mode], &cf.sys[cf.mode], cf.cpu_crit, cf.sys_crit, stall_mask);
@@ -864,6 +939,7 @@ int main(int argc, char **argv) {
         set_fan_pair(REG_CPU_EN1, 70);
         set_fan_pair(REG_SYS_EN1, 70);
     }
+    unlink(STATUS_PATH);   /* nothing updates it any more */
     fprintf(stderr, "ug-fand: stopped (fans set to failsafe 70%%)\n");
     return 0;
 }

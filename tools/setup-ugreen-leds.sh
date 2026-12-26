@@ -24,6 +24,9 @@
 set -uo pipefail
 
 REPO_URL="https://github.com/klein0r/ugreen_leds_controller"
+# The reviewed commit; this script builds a kernel module from it as root, so
+# never the moving branch. Keep in step with PIN in tools/build-leds-cli.sh.
+REPO_PIN="480f114bae69ec2bb7003df5d9c13f788ca6ace6"
 SRC_DIR="/usr/local/src/ugreen_leds_controller"
 
 log()  { echo -e "\n==> $*"; }
@@ -86,18 +89,18 @@ bus="$(i2cdetect -l | awk '/SMBus I801/ {sub("i2c-","",$1); print $1; exit}')"
 [[ -n "${bus:-}" ]] || fail "No 'SMBus I801 adapter' found (check i2cdetect -l)."
 echo "SMBus I801 = i2c-$bus"
 
-log "Fetching sources ($REPO_URL)"
-if [[ -d "$SRC_DIR/.git" ]]; then
-    git -C "$SRC_DIR" checkout -- cli/ugreen_leds.cpp 2>/dev/null || true   # drop our patch before updating
-    git -C "$SRC_DIR" pull --ff-only || true
-else
-    git clone --depth 1 "$REPO_URL" "$SRC_DIR" || fail "git clone failed."
-fi
+log "Fetching sources ($REPO_URL, commit ${REPO_PIN:0:8})"
+[[ -d "$SRC_DIR/.git" ]] || git init -q "$SRC_DIR" || fail "git init failed."
+git -C "$SRC_DIR" checkout -q -- cli/ugreen_leds.cpp 2>/dev/null || true   # drop our patch before updating
+git -C "$SRC_DIR" cat-file -e "$REPO_PIN^{commit}" 2>/dev/null \
+    || git -C "$SRC_DIR" fetch -q --depth 1 "$REPO_URL" "$REPO_PIN" || fail "git fetch failed."
+git -C "$SRC_DIR" checkout -q --detach "$REPO_PIN" \
+    || fail "Cannot switch $SRC_DIR to the reviewed commit. If you changed files there, move that directory away and re-run."
 
 # The CLI's "is the MCU still animating?" probe wrote brightness 0 to register 0 --
 # the power LED -- on every call, so any LED command switched the power LED off.
 # Same patch as tools/patches/klein0r-cli-power-probe.patch (embedded: this script
-# is downloaded on its own). If upstream changed that code, build it unpatched.
+# is downloaded on its own). If it does not apply, build unpatched.
 log "Patching the CLI (keeps the power LED on)"
 cat > /tmp/ugreen-cli-power-probe.patch <<'PATCH'
 diff --git a/cli/ugreen_leds.cpp b/cli/ugreen_leds.cpp
@@ -136,7 +139,7 @@ PATCH
 if git -C "$SRC_DIR" apply --check /tmp/ugreen-cli-power-probe.patch 2>/dev/null; then
     git -C "$SRC_DIR" apply /tmp/ugreen-cli-power-probe.patch && echo "applied"
 else
-    echo "WARNING: the CLI patch does not apply (upstream changed?) - building unpatched; the power LED may go dark"
+    echo "WARNING: the CLI patch does not apply - building unpatched; the power LED may go dark"
 fi
 rm -f /tmp/ugreen-cli-power-probe.patch
 

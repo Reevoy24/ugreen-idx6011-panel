@@ -235,13 +235,18 @@ static int read_request(int fd, http_req_t *req) {
 }
 
 /* ---- HTTP responses ---- */
-static void send_raw(int fd, const char *data, size_t len) {
+/* Returns 0, or -1 once the client is gone or stopped reading. MSG_NOSIGNAL:
+ * a browser that closes the connection mid-response (closed tab, reload) must
+ * not raise SIGPIPE, whose default action kills the whole daemon. */
+static int send_raw(int fd, const char *data, size_t len) {
     size_t off = 0;
     while (off < len) {
-        ssize_t n = write(fd, data + off, len - off);
-        if (n <= 0) break;
+        ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
         off += (size_t)n;
     }
+    return 0;
 }
 
 static const char *reason(int code) {
@@ -319,7 +324,8 @@ static void serve_file(int fd, const char *path) {
     send_raw(fd, hdr, (size_t)hn);
     char buf[65536];
     ssize_t r;
-    while ((r = read(ffd, buf, sizeof(buf))) > 0) send_raw(fd, buf, (size_t)r);
+    while ((r = read(ffd, buf, sizeof(buf))) > 0)
+        if (send_raw(fd, buf, (size_t)r) != 0) break;
     close(ffd);
 }
 

@@ -4,6 +4,10 @@
 #include "config.h"
 
 #define STATE_FILE_PATH "/etc/ug-paneld/state.json"
+/* the uploaded wallpaper, unless UG_PANELD_WP_CUSTOM names another path */
+#define WP_CUSTOM_DEFAULT "/etc/ug-paneld/wallpaper.png"
+/* seconds; the main loop keeps it as milliseconds in 32 bits */
+#define BACKLIGHT_TIMEOUT_MAX 2000000
 
 /* Panel-adjustable settings, persisted separately from config.json so the
  * user's config file is never rewritten. State overrides config defaults. */

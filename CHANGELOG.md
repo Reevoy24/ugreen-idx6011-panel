@@ -7,6 +7,26 @@ What changed in each ug-paneld release, newest first. The same text is built int
 - **Stalled-fan alarm:** a fan that stops turning while it should (under 100 rpm for 15 s at 20% speed or more) shows in red on the display and in the web dashboard, and its group runs at 100% so the twin fan makes up for it. Logged in the journal; `stall_check=0` turns it off, `stall_simulate=<fan>` shows the alarm without touching a fan.
 - **APT repository for Proxmox/Debian:** `apt install ug-paneld` once, then new versions come with `apt upgrade`. See the README.
 - ug-paneld and the standalone ug-fand package now refuse to be installed side by side (ug-paneld already includes ug-fand).
+- **Fixed: changing the fan mode could delete settings.** The config was cut off after 64 lines, and the one shipped since v1.7.6 is longer: a mode change on the display or in the web dashboard removed the fan curves at its end (in v1.8.0-beta1 also `disk_temp_snmp`), and edited curves were not saved. If you changed curves or set `disk_temp_snmp`, check `/etc/ug-fand/config` (TrueNAS/Unraid: `fand-config` in the install directory) and enter them again if they are missing.
+- **Fixed: closing the web dashboard while it was loading could end ug-fand or ug-paneld.** On TrueNAS and Unraid nothing restarted them, so the fans stayed at their last speed.
+- **TrueNAS/Unraid: ug-fand starts again by itself if it crashes** (`ug-fand --supervise`, used by the start scripts). On Proxmox systemd already does this.
+- **Fixed: a fan daemon that died looked alive.** The display and web dashboard kept showing its last values; now they show none.
+- **Fixed: `apt upgrade` stopped to ask about `/etc/ug-fand/config`** once the fan mode or a curve had been changed. The upgrade now leaves that file alone.
+- **A service you disabled stays disabled when you upgrade.** This works from this version on: this upgrade itself still enables `ug-paneld` and `ug-fand` once more.
+- **Fixed: two fan mode changes within a second** could leave the fans in the first one.
+- **Fixed: the display and the web dashboard setting the backlight at the same moment** could send a wrong value to the controller.
+- **TrueNAS/Unraid:** a wallpaper uploaded in the web dashboard survives a reboot.
+- The power LED keeps the color you picked when the LEDs are switched on again (Proxmox).
+- A negative `backlight_timeout` now means never instead of switching the screen off at once.
+- **Fixed again: the front panel staying black** with an external monitor connected and `setup-nondesktop-console.sh` in use. The fix from v1.7.3 was missing in v1.7.5 to v1.8.0-beta1.
+- **OPNsense:** an unreachable firewall no longer freezes the display, and an empty answer no longer crashes ug-paneld.
+- The standalone ug-fand installer for TrueNAS updates its Post-Init entry when you install to another directory.
+- ug-fand runs only once: a second one waits up to 20 s for the first to stop, then gives up. It also answers `--version` and `--help` and rejects unknown options (thanks @deiviest).
+- The TrueNAS and Unraid uninstallers stop the bundled ug-fand too.
+- **Web dashboard:** passwords may contain letters like ü or €, cancelling the password prompt no longer says "Saved", and the language no longer jumps back for a moment. It also says when the fan daemon is not running. More of it is translated into Spanish, French, Portuguese and Indonesian.
+- **Display settings:** a screen-off time under a minute shows in seconds instead of "0 min", and brightness and screen-off time follow changes made in the web dashboard.
+- **LED setup on Proxmox** now builds a fixed, reviewed commit of the LED driver instead of the newest one.
+- **`setup-nondesktop-console.sh`** works on Proxmox systems that boot through GRUB with `proxmox-boot-tool`, and `--uninstall` no longer needs the panel to be detected.
 
 ## v1.7.9 — 2026-12-01
 

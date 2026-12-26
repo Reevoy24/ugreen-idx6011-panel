@@ -30,5 +30,6 @@ modprobe drivetemp 2>/dev/null
 export UG_FAND_PERSIST="$DIR/config"
 
 pkill -x ug-fand 2>/dev/null && sleep 1
-nohup "$BIN" >/var/log/ug-fand.log 2>&1 &
+# --supervise: started again if it crashes
+nohup "$BIN" --supervise >/var/log/ug-fand.log 2>&1 &
 echo "ug-fand started (log: /var/log/ug-fand.log)"

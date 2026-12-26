@@ -63,9 +63,32 @@ if [ -n "$DEST" ] || command -v midclt >/dev/null 2>&1; then
 
     COMMENT="ug-fand fan control"
     if command -v midclt >/dev/null 2>&1; then
-        if midclt call initshutdownscript.query "[[\"comment\",\"=\",\"$COMMENT\"]]" 2>/dev/null | grep -q "$COMMENT"; then
+        # Our entry: by comment, or one that runs start.sh from a directory
+        # holding ug-fand but not ug-paneld (that is the bundled install).
+        # Prints "<id> same" or "<id> update", nothing without an entry.
+        ENTRY="{\"type\":\"COMMAND\",\"command\":\"sh $DEST/start.sh\",\"when\":\"POSTINIT\",\"enabled\":true,\"comment\":\"$COMMENT\"}"
+        FOUND=$(midclt call initshutdownscript.query 2>/dev/null | python3 -c '
+import json, os, re, sys
+comment, want = sys.argv[1], "sh %s/start.sh" % sys.argv[2]
+try:
+    rows = json.load(sys.stdin)
+except Exception:
+    rows = []
+for r in rows if isinstance(rows, list) else []:
+    cmd = (r.get("command") or r.get("script") or "").strip()
+    m = re.fullmatch(r"(?:sh\s+)?(\S+)/start\.sh", cmd)
+    has = lambda f: os.path.exists(os.path.join(m.group(1), f))
+    if r.get("comment") == comment or (m and has("ug-fand") and not has("ug-paneld")):
+        same = cmd == want and r.get("when") == "POSTINIT" and r.get("enabled")
+        print(r.get("id"), "same" if same else "update")
+        break
+' "$COMMENT" "$DEST") || FOUND=""
+        ID="${FOUND% *}"
+        if [ "${FOUND#* }" = same ]; then
             echo "Post-Init script already registered."
-        elif midclt call initshutdownscript.create "{\"type\":\"COMMAND\",\"command\":\"sh $DEST/start.sh\",\"when\":\"POSTINIT\",\"enabled\":true,\"comment\":\"$COMMENT\"}" >/dev/null 2>&1; then
+        elif [ -n "$FOUND" ] && midclt call initshutdownscript.update "$ID" "$ENTRY" >/dev/null 2>&1; then
+            echo "Updated the existing Post-Init script (id $ID) to: sh $DEST/start.sh"
+        elif [ -z "$FOUND" ] && midclt call initshutdownscript.create "$ENTRY" >/dev/null 2>&1; then
             echo "Registered Post-Init script via TrueNAS middleware."
         else
             echo "WARNING: register manually under System Settings > Advanced > Init/Shutdown Scripts"

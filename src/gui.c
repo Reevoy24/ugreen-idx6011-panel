@@ -25,7 +25,6 @@
 #define SWIPE_TRIGGER 55
 
 #define WP_DIR_DEFAULT "/usr/share/ug-paneld/wallpapers"
-#define WP_CUSTOM_PATH "/etc/ug-paneld/wallpaper.png"
 #define WP_MAX_OPTS 7
 
 /* Built-in wallpapers directory. Overridable via UG_PANELD_WP_DIR so hosts with
@@ -33,6 +32,7 @@
  * instead of /usr/share/ug-paneld/wallpapers. Resolved once in
  * gui_create_dashboard(); the .deb leaves it unset and uses the default. */
 static char wp_dir[256] = WP_DIR_DEFAULT;
+static char wp_custom[256] = WP_CUSTOM_DEFAULT;   /* the uploaded one */
 
 /* ---- UGOS-inspired palette ---- */
 #define COL_BG      0x0a0a0c
@@ -482,7 +482,7 @@ static void apply_wallpaper(const char *name)
 
     char path[320];
     if (strcmp(name, "custom") == 0)
-        snprintf(path, sizeof(path), "%s", WP_CUSTOM_PATH);
+        snprintf(path, sizeof(path), "%s", wp_custom);
     else
         snprintf(path, sizeof(path), "%s/%.32s.png", wp_dir, name);
 
@@ -548,13 +548,13 @@ static void build_wp_options(void)
     }
     if (n >= 0) free(list);
 
-    if (file_exists(WP_CUSTOM_PATH) && wp_opt_count < WP_MAX_OPTS)
+    if (file_exists(wp_custom) && wp_opt_count < WP_MAX_OPTS)
         snprintf(wp_opts[wp_opt_count++], sizeof(wp_opts[0]), "custom");
 
     /* resolve startup choice; "" = legacy auto (custom file if present) */
     const char *want = setup.state->wallpaper;
     if (!want[0])
-        want = file_exists(WP_CUSTOM_PATH) ? "custom" : "none";
+        want = file_exists(wp_custom) ? "custom" : "none";
     wp_cur = 0;
     for (int i = 0; i < wp_opt_count; i++)
         if (strcmp(wp_opts[i], want) == 0) { wp_cur = i; break; }
@@ -832,12 +832,12 @@ static void build_hardware(int col)
 
     card = card_new(cont);
     label_tr(card, TR_TEMPERATURE, &lv_font_montserrat_14, COL_SUB);
-    hw_temp_val = label_new(card, "--,- °C", &lv_font_montserrat_32, COL_TEXT);
+    hw_temp_val = label_new(card, "-- °C", &lv_font_montserrat_32, COL_TEXT);
     hw_temp_bar = bar_new(card, COL_YELLOW);
 
     card = card_new(cont);
     label_tr(card, TR_MEMORY, &lv_font_montserrat_14, COL_SUB);
-    hw_ram_val = label_new(card, "0,0 / 0,0 GB", &lv_font_montserrat_24, COL_TEXT);
+    hw_ram_val = label_new(card, "-- GB", &lv_font_montserrat_24, COL_TEXT);
     hw_ram_bar = bar_new(card, COL_YELLOW);
 
     card = card_new(cont);
@@ -1022,6 +1022,20 @@ static void build_opnsense(int col, int wan_max_mbps)
 
 /* ================= settings panel ================= */
 
+static void timeout_sub_refresh(void)
+{
+    if (!timeout_sub) return;
+    int s = setup.state->backlight_timeout;
+    char buf[24];
+    if (s <= 0)
+        snprintf(buf, sizeof(buf), "%s", tr(TR_NEVER));
+    else if (s % 60 == 0)
+        snprintf(buf, sizeof(buf), "%d min", s / 60);
+    else
+        snprintf(buf, sizeof(buf), "%d s", s);   /* 30 s is the default */
+    lv_label_set_text(timeout_sub, buf);
+}
+
 static void retranslate(void)
 {
     for (int i = 0; i < tr_reg_count; i++)
@@ -1032,20 +1046,9 @@ static void retranslate(void)
         lv_label_set_text(wp_sub, wp_display_name(wp_opts[wp_cur]));
     if (lang_sub)
         lv_label_set_text(lang_sub, i18n_language_name(i18n_language_index()));
+    timeout_sub_refresh();
     gui_leds_refresh();
     gui_update_clock();
-}
-
-static void timeout_sub_refresh(void)
-{
-    if (!timeout_sub) return;
-    int s = setup.state->backlight_timeout;
-    char buf[24];
-    if (s <= 0)
-        snprintf(buf, sizeof(buf), "%s", tr(TR_NEVER));
-    else
-        snprintf(buf, sizeof(buf), "%d min", s / 60);
-    lv_label_set_text(timeout_sub, buf);
 }
 
 static void anim_y_cb(void *obj, int32_t v)
@@ -1071,7 +1074,17 @@ static void panel_animate(int open)
     lv_anim_start(&a);
 }
 
-void gui_settings_open(void) { if (!panel_is_open) panel_animate(1); }
+void gui_settings_open(void)
+{
+    if (panel_is_open) return;
+    /* both may have been changed in the web dashboard since the last time */
+    state_lock();
+    timeout_sub_refresh();
+    int brightness = setup.state->brightness;
+    state_unlock();
+    gui_set_brightness(brightness);
+    panel_animate(1);
+}
 void gui_settings_close(void) { if (panel_is_open) panel_animate(0); }
 
 /* Cover the screen with a "Shutting down…/Restart…" message so the panel
@@ -1215,7 +1228,6 @@ static void lang_btn_cb(lv_event_t *e)
     snprintf(setup.state->language, sizeof(setup.state->language), "%s",
              i18n_language_code(next));
     retranslate();
-    timeout_sub_refresh();
     settings_save(setup.state);
     state_unlock();
 }
@@ -1589,8 +1601,6 @@ static void build_settings_panel(lv_obj_t *screen)
     lv_obj_align(shutdown_label, LV_ALIGN_CENTER, 0, 8);
 }
 
-/* ================= public API ================= */
-
 /* ================= fan control page ================= */
 
 static const char *const fan_mode_cfg[3] = { "silent", "default", "turbo" };
@@ -1796,6 +1806,8 @@ lv_obj_t *gui_create_dashboard(const gui_setup_t *s)
      * read-only / ephemeral); the .deb leaves it unset and uses the default. */
     const char *wpd = getenv("UG_PANELD_WP_DIR");
     if (wpd && wpd[0]) snprintf(wp_dir, sizeof(wp_dir), "%s", wpd);
+    const char *wpc = getenv("UG_PANELD_WP_CUSTOM");
+    if (wpc && wpc[0]) snprintf(wp_custom, sizeof(wp_custom), "%s", wpc);
 
     lv_obj_t *screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_hex(COL_BG), 0);
@@ -1976,7 +1988,7 @@ void gui_update_dashboard(const system_stats_t *stats)
         if (stats->temp_c > 0)
             snprintf(text, sizeof(text), "%.1f °C", stats->temp_c);
         else
-            snprintf(text, sizeof(text), "--,- °C");
+            snprintf(text, sizeof(text), "-- °C");
         lv_label_set_text(hw_temp_val, text);
     }
     if (hw_temp_bar)
@@ -2249,8 +2261,7 @@ void gui_cleanup(void)
     gw_val_label = update_val_label = dhcp_val_label = dns_val_label = dns_bar = NULL;
     edge_strip = scrim = panel = NULL;
     panel_is_open = 0;
-    bri_val_label = bri_slider = timeout_sub = wp_sub = lang_sub = NULL;
+    bri_val_label = bri_slider = timeout_sub = wp_sub = lang_sub = storage_sub = NULL;
     led_sub = led_night_sub = NULL;
     panel_h = PANEL_H;
-    confirm_scrim = confirm_text = NULL;
 }

@@ -3,12 +3,25 @@
 #include <string.h>
 #include <stdlib.h>
 #include <curl/curl.h>
+#include <pthread.h>
+#include <signal.h>
 
 static char base_url[256];
 static char api_key[256];
 static char api_secret[256];
 static char wan_iface[32];
 static int initialized = 0;
+
+/* The requests run in their own thread: one round is five of them with up to
+ * 5 s timeout each, and an unreachable OPNsense would otherwise freeze the
+ * display, touch and the power button for that long. opnsense_collect() only
+ * asks for a new round and returns the last finished one. */
+static pthread_t worker;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+static int wanted = 0, have_result = 0;      /* guarded by lock */
+static volatile sig_atomic_t stopping = 0;
+static opnsense_stats_t result;              /* guarded by lock */
 
 typedef struct {
     char *data;
@@ -27,7 +40,14 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
     return total;
 }
 
+/* non-zero aborts the transfer, so a shutdown does not wait for timeouts */
+static int abort_cb(void *p, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un) {
+    (void)p; (void)dt; (void)dn; (void)ut; (void)un;
+    return stopping;
+}
+
 static int api_get(const char *endpoint, response_t *resp) {
+    if (stopping) return -1;
     CURL *curl = curl_easy_init();
     if (!curl) return -1;
 
@@ -45,11 +65,16 @@ static int api_get(const char *endpoint, response_t *resp) {
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);   /* required off the main thread */
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, abort_cb);
 
     CURLcode res = curl_easy_perform(curl);
     curl_easy_cleanup(curl);
 
-    if (res != CURLE_OK) {
+    /* An empty body (e.g. a redirect from http:// to https://) leaves data NULL,
+     * which the callers' strstr() would crash on. */
+    if (res != CURLE_OK || !resp->data) {
         free(resp->data);
         resp->data = NULL;
         resp->len = 0;
@@ -96,19 +121,6 @@ static void json_get_str_val(const char *json, const char *key, char *buf, size_
     if (len >= buf_size) len = buf_size - 1;
     memcpy(buf, p, len);
     buf[len] = '\0';
-}
-
-int opnsense_init(const config_t *config) {
-    if (!config || !config->opnsense_url[0]) return -1;
-
-    snprintf(base_url, sizeof(base_url), "%s", config->opnsense_url);
-    snprintf(api_key, sizeof(api_key), "%s", config->opnsense_key);
-    snprintf(api_secret, sizeof(api_secret), "%s", config->opnsense_secret);
-    snprintf(wan_iface, sizeof(wan_iface), "%s", config->wan_interface);
-
-    curl_global_init(CURL_GLOBAL_DEFAULT);
-    initialized = 1;
-    return 0;
 }
 
 static void collect_gateway(opnsense_stats_t *stats) {
@@ -234,23 +246,82 @@ static void collect_traffic(opnsense_stats_t *stats) {
     free(resp.data);
 }
 
-int opnsense_collect(opnsense_stats_t *stats) {
-    if (!initialized || !stats) return -1;
-
+static void clear_stats(opnsense_stats_t *stats) {
     memset(stats, 0, sizeof(*stats));
     stats->gw_rtt_ms = -1;
+}
 
-    collect_gateway(stats);
-    collect_updates(stats);
-    collect_dhcp(stats);
-    collect_dns(stats);
-    collect_traffic(stats);
+static void *worker_main(void *arg) {
+    (void)arg;
+    /* with NOSIGNAL curl leaves SIGPIPE to us; a dropped TLS connection must
+     * not end the daemon */
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
 
+    pthread_mutex_lock(&lock);
+    for (;;) {
+        while (!wanted && !stopping) pthread_cond_wait(&wake, &lock);
+        if (stopping) break;
+        pthread_mutex_unlock(&lock);
+
+        opnsense_stats_t s;
+        clear_stats(&s);
+        collect_gateway(&s);
+        collect_updates(&s);
+        collect_dhcp(&s);
+        collect_dns(&s);
+        collect_traffic(&s);
+
+        pthread_mutex_lock(&lock);
+        wanted = 0;
+        if (!stopping) { result = s; have_result = 1; }
+    }
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+int opnsense_init(const config_t *config) {
+    if (!config || !config->opnsense_url[0]) return -1;
+
+    snprintf(base_url, sizeof(base_url), "%s", config->opnsense_url);
+    snprintf(api_key, sizeof(api_key), "%s", config->opnsense_key);
+    snprintf(api_secret, sizeof(api_secret), "%s", config->opnsense_secret);
+    snprintf(wan_iface, sizeof(wan_iface), "%s", config->wan_interface);
+
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    stopping = 0;
+    if (pthread_create(&worker, NULL, worker_main, NULL) != 0) {
+        fprintf(stderr, "opnsense: cannot start the polling thread\n");
+        curl_global_cleanup();
+        return -1;
+    }
+    initialized = 1;
     return 0;
+}
+
+int opnsense_collect(opnsense_stats_t *stats) {
+    if (!stats) return -1;
+    clear_stats(stats);
+    if (!initialized) return -1;
+
+    pthread_mutex_lock(&lock);
+    wanted = 1;
+    pthread_cond_signal(&wake);
+    int ok = have_result;
+    if (ok) *stats = result;
+    pthread_mutex_unlock(&lock);
+    return ok ? 0 : -1;
 }
 
 void opnsense_cleanup(void) {
     if (initialized) {
+        pthread_mutex_lock(&lock);
+        stopping = 1;
+        pthread_cond_signal(&wake);
+        pthread_mutex_unlock(&lock);
+        pthread_join(worker, NULL);
         curl_global_cleanup();
         initialized = 0;
     }

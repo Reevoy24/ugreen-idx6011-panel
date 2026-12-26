@@ -11,6 +11,7 @@
 set -e
 REPO="$(cd "$(dirname "$0")" && pwd)"
 cd "$REPO"
+. packaging/deb-scripts.sh
 FAND=packaging/fand
 
 # Version: an explicit arg wins; otherwise derive it from include/version.h
@@ -46,11 +47,10 @@ build_deb() {
 
     cp ug-fand "$stage/usr/bin/ug-fand";                       chmod 755 "$stage/usr/bin/ug-fand"
     cp "$FAND/ug-fand.service" "$stage/lib/systemd/system/";   chmod 644 "$stage/lib/systemd/system/ug-fand.service"
-    cp "$FAND/config.example" "$stage/etc/ug-fand/config";     chmod 644 "$stage/etc/ug-fand/config"
+    cp "$FAND/config.example" "$stage/etc/ug-fand/";           chmod 644 "$stage/etc/ug-fand/config.example"
     # Web dashboard frontend (served when api_port is set; default UG_FAND_WEB_DIR).
     cp web/* "$stage/usr/share/ug-fand/web/";                  chmod 644 "$stage/usr/share/ug-fand/web/"*
-    norm "$stage/lib/systemd/system/ug-fand.service" "$stage/etc/ug-fand/config"
-    printf "/etc/ug-fand/config\n" > "$stage/DEBIAN/conffiles"   # keep user's config across upgrades
+    norm "$stage/lib/systemd/system/ug-fand.service" "$stage/etc/ug-fand/config.example"
 
     cat > "$stage/DEBIAN/control" <<CTRL
 Package: ug-fand
@@ -63,21 +63,7 @@ Description: Fan monitor + control for UGREEN iDX6011 NAS (no display)
  auto-detected by DMI) via the ITE IT55xx embedded controller. Display-free.
 CTRL
 
-    cat > "$stage/DEBIAN/postinst" <<'SCRIPT'
-#!/bin/sh
-systemctl daemon-reload
-systemctl enable ug-fand 2>/dev/null || true
-systemctl restart ug-fand 2>/dev/null || true
-echo "ug-fand installed and (re)started."
-SCRIPT
-    chmod 755 "$stage/DEBIAN/postinst"
-
-    cat > "$stage/DEBIAN/prerm" <<'SCRIPT'
-#!/bin/sh
-systemctl stop ug-fand 2>/dev/null || true
-systemctl disable ug-fand 2>/dev/null || true
-SCRIPT
-    chmod 755 "$stage/DEBIAN/prerm"
+    write_deb_scripts "$stage" ug-fand ug-fand "1.2.0~beta1"
 
     dpkg-deb --build --root-owner-group "$stage" "$REPO/${pkg}.deb"
     rm -rf "$stage"

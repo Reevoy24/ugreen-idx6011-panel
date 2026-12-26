@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <sys/io.h>
 #include <time.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/file.h>
@@ -29,8 +30,11 @@ static int ec_wait_ibf_clear(void) {
 }
 
 static int ec_write(unsigned char addr, unsigned char val) {
-    /* hold the shared EC lock for the whole transaction so a fan-daemon
-     * access can't interleave with ours and scramble both */
+    /* One transaction at a time: the flock keeps ug-fand out, the mutex our own
+     * other thread (display and web API both set the backlight; flock does not
+     * separate threads sharing the fd). */
+    static pthread_mutex_t ec_mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&ec_mutex);
     if (ec_lock_fd >= 0) flock(ec_lock_fd, LOCK_EX);
     int rc = -1;
     if (ec_wait_ibf_clear()) goto done;
@@ -42,6 +46,7 @@ static int ec_write(unsigned char addr, unsigned char val) {
     rc = 0;
 done:
     if (ec_lock_fd >= 0) flock(ec_lock_fd, LOCK_UN);
+    pthread_mutex_unlock(&ec_mutex);
     return rc;
 }
 
@@ -64,10 +69,6 @@ static int backlight_write(int value) {
     if (rc != 0)
         fprintf(stderr, "Warning: EC backlight write failed\n");
     return rc;
-}
-
-void backlight_on(void) {
-    backlight_write(BL_MIN);
 }
 
 void backlight_off(void) {

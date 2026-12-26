@@ -30,6 +30,7 @@ let editing = false, editDomain = "cpu", editMode = "default", editPoints = [];
 let identBay = 0, identUntil = 0; // the bay whose LED is blinking for "identify"
 let identSecs = 10; // how long it blinks; the panel reports it, ug-fand has no LEDs
 const checkHold = {}; // switch id -> when polls may set it again after a click
+let langHold = 0; // the same for the language
 const BAYS = 6;
 
 const t = (k) => (STRINGS[lang] || STRINGS.en)[k] ?? STRINGS.en[k] ?? k;
@@ -42,6 +43,7 @@ const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;
 function applyI18n() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-i18n]").forEach((e) => { e.textContent = t(e.dataset.i18n).replace("{s}", identSecs); });
+  for (const o of $("set-timeout").options) o.textContent = timeoutLabel(parseInt(o.value, 10));   /* "Never" */
 }
 
 /* One-time rebrand when served by ug-fand (no display): the shared markup reads
@@ -58,6 +60,10 @@ function fixBrandForFand() {
 }
 
 /* ---------- fetch ---------- */
+/* btoa() alone fails on "€" and sends "ü" as Latin-1; the daemon compares UTF-8 */
+const basicAuth = (pw) => "Basic " + btoa(String.fromCharCode(...new TextEncoder().encode(":" + pw)));
+
+/* Resolves to null when the user cancels the password prompt: nothing was sent. */
 async function authed(url, opts) {
   opts = opts || {};
   const send = (auth) => fetch(url, { ...opts, headers: { ...(opts.headers || {}), ...(auth ? { Authorization: auth } : {}) } });
@@ -65,7 +71,7 @@ async function authed(url, opts) {
   if (r.status === 401) {
     const pw = prompt(t("password_prompt"));
     if (pw == null) return null;
-    authHeader = "Basic " + btoa(":" + pw);
+    authHeader = basicAuth(pw);
     sessionStorage.setItem("ugpaneld_auth", authHeader);
     r = await send(authHeader);
   }
@@ -122,9 +128,6 @@ function fanLabel(name) {
 
 function setOnline(on) {
   document.body.classList.toggle("offline", !on);
-  const pill = $("pill");
-  if (pill) pill.dataset.state = on ? "ok" : "bad";
-  setText("pill-text", on ? t("online") : t("offline"));
 }
 
 /* The footer version opens the changelog that ug-paneld has built in
@@ -244,7 +247,7 @@ function render(s) {
    * to follow. ug-fand has no persisted language, so its picker stays purely
    * client-side and the server's default "en" must not clobber the user choice. */
   const stx = s.settings || {};
-  if (hasPanel && stx.language && STRINGS[stx.language] && stx.language !== lang) {
+  if (hasPanel && stx.language && STRINGS[stx.language] && stx.language !== lang && Date.now() > langHold) {
     lang = stx.language;
     localStorage.setItem("ugpaneld_lang", lang);
     applyI18n();
@@ -274,8 +277,10 @@ function render(s) {
   setBar("sysfan2", num(rpm.sysfan2), "sys", stalled.includes("sysfan2"));
   const alertEl = $("fan-alert");
   if (alertEl) {
-    alertEl.hidden = stalled.length === 0;
-    if (stalled.length) alertEl.textContent = `${t("fan_stalled_alert")} ${stalled.map(fanLabel).join(", ")}. ${t("fan_stalled_hint")}`;
+    const daemonDown = fan.running === false;
+    alertEl.hidden = !daemonDown && stalled.length === 0;
+    if (daemonDown) alertEl.textContent = t("daemon_offline");
+    else if (stalled.length) alertEl.textContent = `${t("fan_stalled_alert")} ${stalled.map(fanLabel).join(", ")}. ${t("fan_stalled_hint")}`;
   }
   setText("cpu-pct", num(fan.cpu_pct) ?? "--");
   setText("sys-pct", num(fan.sys_pct) ?? "--");
@@ -332,11 +337,7 @@ function render(s) {
   /* settings (skip controls the user is interacting with) */
   syncRange("set-brightness", stx.brightness);
   syncTimeoutSelect(stx.backlight_timeout);
-  /* the panel follows its device language; the non-Pro fan dashboard has none,
-   * so its picker reflects the client choice (default English) instead. */
-  const uiLang = hasPanel ? stx.language : lang;
-  syncSelect("set-language", uiLang);
-  syncSelect("lang", uiLang);
+  syncSelect("lang", lang);
   syncCheck("set-leds", stx.leds_on);
   syncCheck("set-night", stx.led_night);
   toggle("row-leds", caps.has_leds);
@@ -376,12 +377,6 @@ function syncCheck(id, v) {
   const el = $(id);
   if (!el || Date.now() < (checkHold[id] || 0)) return;   // that poll may predate the click
   el.checked = !!v;
-}
-function syncVal(id, v) {
-  if (v == null) return;
-  const el = $(id);
-  if (!el || document.activeElement === el) return;
-  el.value = v;
 }
 function syncTzSelect(v) {
   const el = $("set-tz");
@@ -609,7 +604,6 @@ function buildSelects() {
   const ts = $("set-timeout");
   ts.innerHTML = TIMEOUTS.map((s) => `<option value="${s}">${timeoutLabel(s)}</option>`).join("");
   const langOpts = Object.keys(STRINGS).map((c) => `<option value="${c}">${LANG_NAMES[c] || c}</option>`).join("");
-  const sl = $("set-language"); if (sl) sl.innerHTML = langOpts;
   const tl = $("lang"); if (tl) tl.innerHTML = langOpts;
   const tz = $("set-tz");
   if (tz) tz.innerHTML = TIMEZONES.map((z) => `<option value="${z}">${z}</option>`).join("");
@@ -659,12 +653,12 @@ function wireControls() {
   $("set-timeout").addEventListener("change", (e) => postSettings({ backlight_timeout: parseInt(e.target.value, 10) }));
   const changeLanguage = (v) => {
     if (STRINGS[v]) { lang = v; localStorage.setItem("ugpaneld_lang", lang); applyI18n(); }
-    const a = $("lang"), b = $("set-language");
+    const a = $("lang");
     if (a) a.value = v;
-    if (b) b.value = v;
-    if (hasPanel) postSettings({ language: v }); // ug-fand has no settings endpoint
+    if (!hasPanel) return; // ug-fand does not store a language
+    langHold = Date.now() + MODE_GRACE_MS; // a poll may still carry the old one
+    postSettings({ language: v }).then((r) => { if (!r) langHold = 0; });
   };
-  const sl2 = $("set-language"); if (sl2) sl2.addEventListener("change", (e) => changeLanguage(e.target.value));
   const tl2 = $("lang"); if (tl2) tl2.addEventListener("change", (e) => changeLanguage(e.target.value));
   const postSwitch = (e, key) => {
     checkHold[e.target.id] = Date.now() + 3000;
@@ -691,11 +685,12 @@ function wireControls() {
   const csv = $("colors-save");
   if (csv) csv.addEventListener("click", async () => {
     try {
-      await postJSON("/api/settings", {
+      const r = await postJSON("/api/settings", {
         led_color_power:  hexToRgb($("color-power").value),
         led_color_disk:   hexToRgb($("color-disk").value),
         led_color_netdev: hexToRgb($("color-netdev").value),
       });
+      if (!r) return;
       colorsDirty = false;
       toast(t("saved"), true);
     } catch (err) { toast(err.message); }
@@ -723,18 +718,18 @@ function wireControls() {
   const nsv = $("night-save");
   if (nsv) nsv.addEventListener("click", async () => {
     try {
-      await postJSON("/api/settings", {
+      const r = await postJSON("/api/settings", {
         led_night_start: getTimeValue("night-start"),
         led_night_end: getTimeValue("night-end"),
       });
-      toast(t("saved"), true);
+      if (r) toast(t("saved"), true);
     } catch (err) { toast(err.message); }
   });
 
   $("wp-options").addEventListener("click", async (e) => {
     if (e.target.classList.contains("wpdel")) {
       e.stopPropagation();
-      try { await authed("/api/wallpaper", { method: "DELETE" }); toast(t("deleted"), true); }
+      try { if (await authed("/api/wallpaper", { method: "DELETE" })) toast(t("deleted"), true); }
       catch (err) { toast(err.message); }
       return;
     }
@@ -757,7 +752,9 @@ function wireControls() {
       const mode = b.dataset.mode;
       optimisticMode = mode; lastModeClick = Date.now();
       document.querySelectorAll(".seg").forEach((x) => x.classList.toggle("on", x === b));
-      try { await postJSON("/api/fan/mode", { mode }); } catch (err) { toast(err.message); }
+      try { if (await postJSON("/api/fan/mode", { mode })) return; } catch (err) { toast(err.message); }
+      optimisticMode = null; // not changed: show the real mode again
+      if (last) render(last);
     });
   });
 
@@ -771,7 +768,7 @@ function wireControls() {
   $("confirm-ok").addEventListener("click", async () => {
     $("confirm").hidden = true;
     if (!pendingPower) return;
-    try { await postJSON("/api/power", { action: pendingPower, confirm: true }); toast("OK", true); }
+    try { if (await postJSON("/api/power", { action: pendingPower, confirm: true })) toast("OK", true); }
     catch (err) { toast(err.message); }
     pendingPower = null;
   });
@@ -860,7 +857,7 @@ function wireEditor() {
       pts.some((p, i) => i > 0 && p.t === pts[i - 1].t);
     if (bad) { toast(t("curve_invalid")); return; }
     try {
-      await postJSON("/api/fan/mode", { mode: editMode, domain: editDomain, points: pts });
+      if (!(await postJSON("/api/fan/mode", { mode: editMode, domain: editDomain, points: pts }))) return;
       toast(t("saved"), true);
       exitEdit();
     } catch (err) { toast(err.message); }

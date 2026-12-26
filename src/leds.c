@@ -176,6 +176,8 @@ static void run(const char *cmd)
         fprintf(stderr, "leds: command failed: %s\n", cmd);
 }
 
+static void load_colors(leds_colors_t *c);
+
 static void apply(int on)
 {
     if (backend == BACKEND_NONE || applied_state == on) return;
@@ -193,7 +195,9 @@ static void apply(int on)
              * is visible (and the drift check stable) even when the
              * ugreen-idx-netled unit is missing on this install. */
             sysfs_write("power", "trigger", "none");
-            sysfs_write("power", "color", "255 255 255");
+            leds_colors_t c;
+            load_colors(&c);
+            sysfs_write("power", "color", c.power);
             sysfs_write("power", "brightness", "160");
         } else {
             /* Stop the disk monitor first so nothing re-lights the LEDs,
@@ -518,11 +522,6 @@ int leds_init(const char *night_start, const char *night_end)
     if (backend == BACKEND_CLI)
         fprintf(stderr, "leds: cli %s, start script %s\n", cli_path,
                 path_exists(static_script) ? static_script : "(none)");
-    return backend != BACKEND_NONE;
-}
-
-int leds_available(void)
-{
     return backend != BACKEND_NONE;
 }
 

@@ -1,15 +1,9 @@
 # Local patches for the vendored `lvgl` submodule
 
 `lvgl` is pinned to an upstream commit, so these fixes live here as patch files
-instead of being committed into the submodule (which would need a fork). Apply
-them to the submodule before building:
-
-```sh
-cd lvgl && git apply ../patches/lvgl-drm-free-crtc.patch
-```
-
-The release build scripts apply them automatically (with `make clean` so the
-LVGL objects are recompiled from the patched source).
+instead of being committed into the submodule (which would need a fork). The
+`Makefile` applies them on every build and stops if one no longer fits. `git
+status` then shows `lvgl` as modified, which is expected.
 
 ## lvgl-drm-free-crtc.patch
 

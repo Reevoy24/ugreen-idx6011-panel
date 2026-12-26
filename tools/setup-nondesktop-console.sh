@@ -39,40 +39,43 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 command -v update-initramfs >/dev/null 2>&1 \
     || fail "No initramfs-tools found. This script targets Proxmox/Debian."
 
-# Locate the front panel connector (card number varies between boots/units).
-EDP="$(ls -d /sys/class/drm/card*-eDP-1 2>/dev/null | head -1)"
-[[ -n "$EDP" ]] || fail "No eDP-1 connector found (is the panel up? check ls /sys/class/drm/)."
-CONN="$(basename "$EDP" | sed 's/^card[0-9]*-//')"   # e.g. eDP-1
-CMDARG="drm.edid_firmware=$CONN:edid/ugreen-panel.bin"
-
 # --- which bootloader carries the kernel command line? ---------------------
-# proxmox-boot-tool (systemd-boot) -> /etc/kernel/cmdline; otherwise GRUB.
-if proxmox-boot-tool status >/dev/null 2>&1 && [[ -e /etc/kernel/cmdline ]]; then
+# systemd-boot reads /etc/kernel/cmdline, GRUB reads /etc/default/grub.
+# proxmox-boot-tool manages either one (GRUB with Secure Boot) and says which.
+# /etc/kernel/cmdline existing proves nothing: it can be there with GRUB too.
+PBT_STATUS="$(proxmox-boot-tool status 2>/dev/null)" && PBT=1 || PBT=0
+if [[ $PBT -eq 1 && "$PBT_STATUS" == *"configured with: uefi"* && -e /etc/kernel/cmdline ]]; then
     BOOTLOADER="systemd-boot"
 else
     BOOTLOADER="grub"
 fi
 
-add_cmdline() {
-    if [[ "$BOOTLOADER" == systemd-boot ]]; then
-        grep -qF "$CMDARG" /etc/kernel/cmdline || sed -i "s#\$# $CMDARG#" /etc/kernel/cmdline
-        proxmox-boot-tool refresh
-    else
-        cp -n /etc/default/grub /etc/default/grub.ugbak 2>/dev/null || true
-        grep -qF "$CMDARG" /etc/default/grub \
-            || sed -i "s#\(GRUB_CMDLINE_LINUX_DEFAULT=\"[^\"]*\)\"#\1 $CMDARG\"#" /etc/default/grub
-        update-grub
-    fi
+refresh_bootloader() {
+    if [[ $PBT -eq 1 ]]; then proxmox-boot-tool refresh; else update-grub; fi
 }
 
-del_cmdline() {
+add_cmdline() {
+    local file
     if [[ "$BOOTLOADER" == systemd-boot ]]; then
-        sed -i "s# $CMDARG##g" /etc/kernel/cmdline
-        proxmox-boot-tool refresh
+        file=/etc/kernel/cmdline
+        grep -qF "$CMDARG" "$file" || sed -i "1s#\$# $CMDARG#" "$file"
     else
-        sed -i "s# $CMDARG##g" /etc/default/grub
-        update-grub
+        file=/etc/default/grub
+        cp -n "$file" "$file.ugbak" 2>/dev/null || true
+        grep -qF "$CMDARG" "$file" \
+            || sed -i "s#^\(GRUB_CMDLINE_LINUX_DEFAULT=\"[^\"]*\)\"#\1 $CMDARG\"#" "$file"
     fi
+    grep -qF "$CMDARG" "$file" || fail "Could not add the kernel parameter to $file. Add it by hand: $CMDARG"
+    refresh_bootloader
+}
+
+# Both files, whichever one an earlier version of this script wrote to.
+del_cmdline() {
+    local file
+    for file in /etc/kernel/cmdline /etc/default/grub; do
+        [[ -e "$file" ]] && sed -i 's# drm\.edid_firmware=[^ "]*:edid/ugreen-panel\.bin##g' "$file"
+    done
+    refresh_bootloader
 }
 
 # --------------------------------------------------------------------------- #
@@ -87,7 +90,13 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 # --- install --------------------------------------------------------------- #
-log "Front panel: $CONN on $(basename "$(dirname "$EDP")")   bootloader: $BOOTLOADER"
+# Locate the front panel connector (card number varies between boots/units).
+EDP="$(ls -d /sys/class/drm/card*-eDP-1 2>/dev/null | head -1)"
+[[ -n "$EDP" ]] || fail "No eDP-1 connector found (is the panel up? check ls /sys/class/drm/)."
+CONN="$(basename "$EDP" | sed 's/^card[0-9]*-//')"   # e.g. eDP-1
+CMDARG="drm.edid_firmware=$CONN:edid/ugreen-panel.bin"
+
+log "Front panel: $(basename "$EDP")   bootloader: $BOOTLOADER"
 
 sz="$(wc -c < "$EDP/edid" 2>/dev/null || echo 0)"
 [[ "$sz" == "256" ]] || fail "eDP EDID is $sz bytes, expected 256. If a previous override is already active (384 bytes), run --uninstall and reboot first."

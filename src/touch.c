@@ -367,8 +367,6 @@ int touch_poll(void) {
     return 1;
 }
 
-uint16_t touch_get_x(void) { return cur_x; }
-uint16_t touch_get_y(void) { return cur_y; }
 uint32_t touch_last_activity(void) { return last_activity; }
 
 static void touch_indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {

@@ -10,6 +10,7 @@
 #include "backlight.h"
 #include "i18n.h"
 #include "version.h"
+#include "settings.h"
 #include "changelog.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,9 @@ static char web_dir[256] = WEB_DIR_DEFAULT;
 /* Built-in wallpapers directory, same rationale as web_dir. Overridable via
  * UG_PANELD_WP_DIR; resolved once in api_start(). */
 static char wp_dir[256] = WP_DIR_DEFAULT;
+/* The uploaded wallpaper. UG_PANELD_WP_CUSTOM puts it on the pool/flash drive on
+ * TrueNAS/Unraid, where /etc is rebuilt at every boot. */
+static char wp_custom[256] = WP_CUSTOM_DEFAULT;
 
 /* ---- published stats snapshot (written by main loop, read by handlers) ---- */
 static api_snapshot_t snap;
@@ -275,13 +279,18 @@ static int read_request(int fd, http_req_t *req) {
 }
 
 /* ---- HTTP responses ---- */
-static void send_raw(int fd, const char *data, size_t len) {
+/* Returns 0, or -1 once the client is gone or stopped reading. MSG_NOSIGNAL:
+ * a browser that closes the connection mid-response (closed tab, reload) must
+ * not raise SIGPIPE, whose default action kills the whole daemon. */
+static int send_raw(int fd, const char *data, size_t len) {
     size_t off = 0;
     while (off < len) {
-        ssize_t n = write(fd, data + off, len - off);
-        if (n <= 0) break;
+        ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
         off += (size_t)n;
     }
+    return 0;
 }
 
 static const char *reason(int code) {
@@ -373,18 +382,19 @@ static void serve_file(int fd, const char *path) {
     send_raw(fd, hdr, (size_t)hn);
     char buf[65536];
     ssize_t r;
-    while ((r = read(ffd, buf, sizeof(buf))) > 0) send_raw(fd, buf, (size_t)r);
+    while ((r = read(ffd, buf, sizeof(buf))) > 0)
+        if (send_raw(fd, buf, (size_t)r) != 0) break;
     close(ffd);
 }
 
 /* Serve a wallpaper PNG for the settings picker preview. name is the option
- * name: "custom" -> /etc/ug-paneld/wallpaper.png, otherwise a built-in under
+ * name: "custom" -> the uploaded one, otherwise a built-in under
  * wp_dir (UG_PANELD_WP_DIR or the default). ("none" has no image.) */
 static void handle_wp_image(int fd, const char *name) {
     if (!name[0] || strchr(name, '/') || strstr(name, "..")) { send_error(fd, 404, "not found"); return; }
     char full[512];
     if (strcmp(name, "custom") == 0)
-        snprintf(full, sizeof(full), "/etc/ug-paneld/wallpaper.png");
+        snprintf(full, sizeof(full), "%s", wp_custom);
     else
         snprintf(full, sizeof(full), "%s/%s.png", wp_dir, name);
 
@@ -399,7 +409,8 @@ static void handle_wp_image(int fd, const char *name) {
     send_raw(fd, hdr, (size_t)hn);
     char buf[65536];
     ssize_t r;
-    while ((r = read(ffd, buf, sizeof(buf))) > 0) send_raw(fd, buf, (size_t)r);
+    while ((r = read(ffd, buf, sizeof(buf))) > 0)
+        if (send_raw(fd, buf, (size_t)r) != 0) break;
     close(ffd);
 }
 
@@ -704,7 +715,7 @@ static void handle_settings_post(int fd, const http_req_t *req) {
         p.has_brightness = 1; p.brightness = v;
     }
     if (json_get_int(j, "backlight_timeout", &v) == 0) {
-        if (v < 0) { send_error(fd, 400, "backlight_timeout >= 0"); return; }
+        if (v < 0 || v > BACKLIGHT_TIMEOUT_MAX) { send_error(fd, 400, "backlight_timeout out of range"); return; }
         p.has_timeout = 1; p.timeout = v;
     }
     if (json_get_int(j, "sleep_brightness", &v) == 0) {
@@ -875,8 +886,8 @@ static void handle_wallpaper_upload(int fd, const http_req_t *req) {
     if (!req->body || req->body_len < 8 || memcmp(req->body, png, 8) != 0) {
         send_error(fd, 400, "expected a PNG image"); return;
     }
-    const char *tmp = "/etc/ug-paneld/wallpaper.png.tmp";
-    const char *dst = "/etc/ug-paneld/wallpaper.png";
+    char tmp[sizeof(wp_custom) + 4];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", wp_custom);
     int wfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (wfd < 0) { send_error(fd, 500, "write failed"); return; }
     size_t off = 0;
@@ -888,7 +899,7 @@ static void handle_wallpaper_upload(int fd, const http_req_t *req) {
     }
     fsync(wfd);
     close(wfd);
-    if (!ok || rename(tmp, dst) != 0) { unlink(tmp); send_error(fd, 500, "write failed"); return; }
+    if (!ok || rename(tmp, wp_custom) != 0) { unlink(tmp); send_error(fd, 500, "write failed"); return; }
 
     api_cmd_t c = { .type = API_CMD_WALLPAPER_RESCAN };
     api_cmd_push(&c);
@@ -897,7 +908,7 @@ static void handle_wallpaper_upload(int fd, const http_req_t *req) {
 
 /* Delete the custom wallpaper only (built-ins live read-only under /usr/share). */
 static void handle_wallpaper_delete(int fd) {
-    if (unlink("/etc/ug-paneld/wallpaper.png") != 0 && errno != ENOENT) {
+    if (unlink(wp_custom) != 0 && errno != ENOENT) {
         send_error(fd, 500, "delete failed");
         return;
     }
@@ -1035,6 +1046,8 @@ int api_start(int port, const char *password) {
     const char *wpd = getenv("UG_PANELD_WP_DIR");
     if (wpd && wpd[0]) snprintf(wp_dir, sizeof(wp_dir), "%s", wpd);
     fprintf(stderr, "Built-in wallpapers dir: %s\n", wp_dir);
+    const char *wpc = getenv("UG_PANELD_WP_CUSTOM");
+    if (wpc && wpc[0]) snprintf(wp_custom, sizeof(wp_custom), "%s", wpc);
 
     server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return -1;

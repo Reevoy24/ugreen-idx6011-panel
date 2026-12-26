@@ -28,7 +28,7 @@ Unraid (FAT flash boot -> /boot/config + /boot/config/go hook):
 
 On TrueNAS and Unraid the config + binary live on persistent storage (pool /
 flash) and are re-applied on every boot, so nothing is lost on reboot or OS
-update. On Proxmox the .deb keeps /etc/ug-fand/config across upgrades (conffile).
+update. On Proxmox the .deb keeps /etc/ug-fand/config across upgrades.
 
 Configure
 ---------

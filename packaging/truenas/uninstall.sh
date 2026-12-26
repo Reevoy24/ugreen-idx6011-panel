@@ -6,6 +6,14 @@ COMMENT="ug-paneld front panel display"
 
 pkill -x ug-paneld 2>/dev/null
 
+# The bundled fan daemon runs from the same directory as ug-paneld. A separately
+# installed ug-fand does not, and keeps running.
+FAND=""
+for PID in $(pgrep -x ug-fand 2>/dev/null); do
+    EXE=$(readlink "/proc/$PID/exe") || continue
+    [ -f "$(dirname "$EXE")/ug-paneld" ] && kill "$PID" 2>/dev/null && FAND=1
+done
+
 if command -v midclt >/dev/null 2>&1; then
     # every entry of ours: by comment, or one that runs start.sh from a
     # directory holding this package (a renamed comment, or a duplicate)
@@ -34,4 +42,8 @@ for r in rows if isinstance(rows, list) else []:
 fi
 
 rm -rf /etc/ug-paneld
+if [ -n "$FAND" ]; then
+    rm -rf /etc/ug-fand
+    echo "ug-fand stopped. The fans stay at 70% until the next reboot or until another fan control takes over."
+fi
 echo "ug-paneld stopped. You can now delete the install directory on your pool."

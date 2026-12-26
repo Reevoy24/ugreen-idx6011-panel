@@ -4,7 +4,10 @@ set -e
 cd "$(dirname "$0")"
 
 echo "=== daemon build ==="
-make -j8 2>&1 | grep -E "error|warning|Built" | grep -v "lvgl/" || true
+log=$(mktemp)
+make -j8 >"$log" 2>&1 || { tail -30 "$log"; rm -f "$log"; echo "BUILD FAILED"; exit 1; }
+grep -E "warning|Built" "$log" | grep -v "lvgl/" || true
+rm -f "$log"
 
 echo "=== stats check (host) ==="
 gcc -Iinclude $(pkg-config --cflags libdrm) \
@@ -22,6 +25,21 @@ gcc -Iinclude -pthread -fsanitize=address,undefined \
     test/fand_check.c src/fand_api.c src/system_stats.c src/net_stats.c src/disk_stats.c src/snmp.c \
     -o /tmp/fand-check
 /tmp/fand-check
+
+echo "=== ug-fand restart after a crash ==="
+gcc -Iinclude -pthread \
+    test/fand_supervise_check.c src/fand_api.c src/system_stats.c src/net_stats.c src/disk_stats.c src/snmp.c \
+    -o /tmp/fand-supervise-check
+/tmp/fand-supervise-check
+
+echo "=== fan config writer ==="
+gcc -Iinclude -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
+    test/fand_config_check.c -o /tmp/fand-config-check
+/tmp/fand-config-check
+
+echo "=== stalled-fan detection ==="
+gcc -Iinclude -Wall -Wextra -o /tmp/fan-stall-check test/fan_stall_check.c
+/tmp/fan-stall-check
 
 echo "=== LED backend (CLI paths, identify, night window) ==="
 bash tools/test-leds-backend.sh

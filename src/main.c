@@ -28,6 +28,7 @@
 #include "button.h"
 #include "changelog.h"
 #include "version.h"
+#include "fand_config.h"
 
 static volatile int running = 1;
 static volatile int signal_count = 0;
@@ -140,60 +141,25 @@ static void act_poweroff(void) {
     run_power_action("poweroff");
 }
 
-/* Atomically write the config lines to path via a sibling temp file + rename,
- * so the daemon's mtime hot-reload never sees a torn file. */
-static int fand_write_lines(const char *path, char lines[][256], int n) {
-    char tmp[256];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *w = fopen(tmp, "w");
-    if (!w) return -1;
-    for (int i = 0; i < n; i++) fputs(lines[i], w);
-    if (fclose(w) != 0) return -1;
-    return rename(tmp, path) == 0 ? 0 : -1;
-}
-
 /* Set one key in ug-fand's config, preserving every other line. Atomic and
  * serialized so the panel (GUI thread) and the web API (API thread) can't
  * corrupt the file by writing at once. */
 static int fand_config_set_key(const char *key, const char *value) {
     static pthread_mutex_t fand_lock = PTHREAD_MUTEX_INITIALIZER;
-    const char *path = "/etc/ug-fand/config";
-    char lines[64][256];
-    int n = 0, found = 0, rc = -1;
-    size_t klen = strlen(key);
-
+    /* TrueNAS/Unraid: /etc is ephemeral and start.sh restores ug-fand's
+     * config from the pool/flash copy on every boot, so a panel/web edit
+     * written only to /etc would be lost. Mirror it to that persistent copy
+     * (pointed at by UG_FAND_PERSIST). Unset on Proxmox (.deb) -> no-op.
+     * A plain symlink can't replace this: the atomic rename would swap the
+     * symlink for a regular file in /etc on the first write. */
+    const char *persist = getenv("UG_FAND_PERSIST");
     pthread_mutex_lock(&fand_lock);
-    FILE *f = fopen(path, "r");
-    if (f) {
-        while (n < 64 && fgets(lines[n], sizeof(lines[n]), f)) {
-            if (strncmp(lines[n], key, klen) == 0 && lines[n][klen] == '=') {
-                snprintf(lines[n], sizeof(lines[n]), "%s=%s\n", key, value);
-                found = 1;
-            }
-            n++;
-        }
-        fclose(f);
-    }
-    if (!found && n < 64) {
-        snprintf(lines[n], sizeof(lines[n]), "%s=%s\n", key, value);
-        n++;
-    }
-    rc = fand_write_lines(path, lines, n);
-    if (rc == 0) {
-        /* TrueNAS/Unraid: /etc is ephemeral and start.sh restores ug-fand's
-         * config from the pool/flash copy on every boot, so a panel/web edit
-         * written only to /etc would be lost. Mirror it to that persistent copy
-         * (pointed at by UG_FAND_PERSIST). Unset on Proxmox (.deb) -> no-op.
-         * A plain symlink can't replace this: the atomic rename above would
-         * swap the symlink for a regular file in /etc on the first write. */
-        const char *persist = getenv("UG_FAND_PERSIST");
-        if (persist && *persist && fand_write_lines(persist, lines, n) != 0)
-            fprintf(stderr, "fan: cannot mirror config to %s (not reboot-persistent)\n",
-                    persist);
-    }
+    int rc = fand_config_update(FAND_CONFIG_PATH, persist, key, value);
     pthread_mutex_unlock(&fand_lock);
-    if (rc) fprintf(stderr, "fan: cannot write %s\n", path);
-    return rc;
+    if (rc > 0)
+        fprintf(stderr, "fan: cannot mirror config to %s (not reboot-persistent)\n", persist);
+    if (rc < 0) fprintf(stderr, "fan: cannot write %s\n", FAND_CONFIG_PATH);
+    return rc < 0 ? -1 : 0;
 }
 
 /* The drive-temperature source (disk_temp_snmp / disk_temp_file) is configured
@@ -202,13 +168,14 @@ static int fand_config_set_key(const char *key, const char *value) {
  * while the display and the web dashboard kept missing them until the panel
  * was restarted (#10). Cheap — one stat() per drive poll. */
 static void follow_disk_temp_source(config_t *config) {
-    static time_t seen = (time_t)-1;
+    static struct stat seen;
+    static int first = 1;
     struct stat st;
-    time_t m = stat(FAND_CONFIG_PATH, &st) == 0 ? st.st_mtime : 0;
-    if (m == seen) return;
-    int first = (seen == (time_t)-1);
-    seen = m;
-    if (first) return;                      /* config_load() resolved it at startup */
+    if (stat(FAND_CONFIG_PATH, &st) != 0) memset(&st, 0, sizeof(st));
+    int changed = fand_config_changed(&st, &seen);
+    int skip = first;
+    first = 0;
+    if (!changed || skip) return;                      /* config_load() resolved it at startup */
     config_disk_temp_refresh(config);
     disk_stats_set_external(config->disk_temp_file, config->disk_temp_max_age);
     fprintf(stderr, "Drive temperature source: %s\n",
@@ -227,10 +194,37 @@ void api_action_power(int poweroff) {
     else          act_reboot();
 }
 
+/* 1 while ug-fand keeps rewriting its status file. The file outlives a daemon
+ * that was killed, and would then show its last temperatures and speeds as
+ * live. Judged by the time since the file last changed on the monotonic clock,
+ * so a clock step (NTP after boot) cannot make it look old. */
+static int fand_status_fresh(const struct stat *st, int interval) {
+    static struct timespec seen_mtime;
+    static double seen_at = -1;
+    static int was_fresh = 1;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double t = (double)now.tv_sec + now.tv_nsec / 1e9;
+    if (seen_at < 0 || st->st_mtim.tv_sec != seen_mtime.tv_sec ||
+        st->st_mtim.tv_nsec != seen_mtime.tv_nsec) {
+        seen_mtime = st->st_mtim;
+        seen_at = t;
+    }
+    /* an older ug-fand does not report its interval: assume the slowest (60) */
+    if (interval < 1 || interval > 60) interval = 60;
+    int fresh = t - seen_at <= 3 * interval + 20;
+    if (fresh != was_fresh) {
+        fprintf(stderr, fresh ? "fan: ug-fand is updating its status again\n"
+                              : "fan: ug-fand stopped updating its status — is it still running?\n");
+        was_fresh = fresh;
+    }
+    return fresh;
+}
+
 /* Pull the fan daemon's live status into the fan page (NULL mode = not running)
  * and cache it for the web-API snapshot. */
 static void read_fand_status(int update_gui) {
-    int cpu_t = -1, sys_t = -1, cp = -1, sp = -1, running = 0;
+    int cpu_t = -1, sys_t = -1, cp = -1, sp = -1, running = 0, interval = 0;
     int crit_c = -1, crit_s = -1, stalled = 0;
     long rpm[4] = { -1, -1, -1, -1 };
     char mode[16] = "", cpu_curve[192] = "", sys_curve[192] = "", stl[64];
@@ -248,6 +242,7 @@ static void read_fand_status(int update_gui) {
             else if (sscanf(line, "sysfan2=%ld", &rpm[3]) == 1) continue;
             else if (sscanf(line, "cpu_pct=%d", &cp) == 1) continue;
             else if (sscanf(line, "sys_pct=%d", &sp) == 1) continue;
+            else if (sscanf(line, "interval=%d", &interval) == 1) continue;
             else if (sscanf(line, "crit_cpu=%d", &crit_c) == 1) continue;
             else if (sscanf(line, "crit_sys=%d", &crit_s) == 1) continue;
             else if (sscanf(line, "cpu_curve=%191[^\n]", cpu_curve) == 1) continue;
@@ -259,7 +254,15 @@ static void read_fand_status(int update_gui) {
             }
             else    sscanf(line, "mode=%15s", mode);
         }
+        struct stat st;
+        int fresh = fstat(fileno(f), &st) != 0 || fand_status_fresh(&st, interval);
         fclose(f);
+        if (!fresh) {   /* a dead daemon's last values: show none */
+            running = 0; stalled = 0;
+            cpu_t = sys_t = cp = sp = crit_c = crit_s = -1;
+            for (int i = 0; i < 4; i++) rpm[i] = -1;
+            mode[0] = cpu_curve[0] = sys_curve[0] = '\0';
+        }
     }
     if (update_gui)
         gui_update_fans(cpu_t, sys_t, rpm, stalled, mode[0] ? mode : NULL, cpu_curve, sys_curve);
