@@ -47,7 +47,7 @@ SCRIPT
 
     cat > "$dir/prerm" <<SCRIPT
 #!/bin/sh
-if [ "\$1" != upgrade ]; then
+if [ "\$1" = remove ]; then
     for s in $services; do
         systemctl disable --now "\$s" 2>/dev/null
     done

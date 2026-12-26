@@ -82,7 +82,10 @@ for r in rows if isinstance(rows, list) else []:
         same = cmd == want and r.get("when") == "POSTINIT" and r.get("enabled")
         print(r.get("id"), "same" if same else "update")
         break
-' "$COMMENT" "$DEST") || FOUND=""
+' "$COMMENT" "$DEST") || {   # no python3: go by the comment only
+            FOUND=""
+            midclt call initshutdownscript.query 2>/dev/null | grep -qF "$COMMENT" && FOUND="? same"
+        }
         ID="${FOUND% *}"
         if [ "${FOUND#* }" = same ]; then
             echo "Post-Init script already registered."
