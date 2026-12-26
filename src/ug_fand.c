@@ -598,10 +598,34 @@ static int dmi_is_supported(void) {
 
 static void on_signal(int s) { (void)s; running = 0; }
 
+/* Command-line options, answered before the daemon touches the EC. An unknown
+ * option is an error rather than ignored: before, `ug-fand --version` silently
+ * started a second daemon next to the one already driving the fans.
+ * Returns -1 when the daemon should start. */
+static int handle_args(int argc, char **argv, int *cli_force) {
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--force")) { *cli_force = 1; continue; }
+        if (!strcmp(a, "--version")) {
+            printf("ug-fand %s\n", UG_FAND_VERSION);
+            return 0;
+        }
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
+            puts("Usage: ug-fand [--force | --version | --help]\n"
+                 "  --force    run even if DMI does not report an iDX6011\n"
+                 "Without options it runs the fan daemon (normally started by its service).");
+            return 0;
+        }
+        fprintf(stderr, "ug-fand: unknown option %s (try --help)\n", a);
+        return 2;
+    }
+    return -1;
+}
+
 int main(int argc, char **argv) {
     int cli_force = 0;
-    for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--force")) cli_force = 1;
+    int rc = handle_args(argc, argv, &cli_force);
+    if (rc >= 0) return rc;
 
     fanconf_t cf;
     load_config(&cf, cli_force);
