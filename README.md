@@ -64,7 +64,7 @@ apt install ug-paneld
 
 This installs the binary and enables and starts the service. From then on, `apt update && apt upgrade` brings new versions along with the rest of the system. An install made with `dpkg -i` is upgraded the same way once the repository is added.
 
-The repository is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`. It keeps the last five versions, so you can go back one if a release misbehaves, for example `apt install ug-paneld=1.7.8`. To remove everything: `apt remove ug-paneld`, then delete `/etc/apt/sources.list.d/ug-paneld.list` and `/usr/share/keyrings/ug-paneld.gpg`.
+The repository is built and signed by GitHub Actions from the release packages. Signing key fingerprint: `E25B B111 D27E 31AE ABAA  8F0F 2393 D978 E2E9 F84F`. It keeps the last five versions, so you can go back one if a release misbehaves, for example `apt install ug-paneld=1.7.9`. To remove everything: `apt remove ug-paneld`, then delete `/etc/apt/sources.list.d/ug-paneld.list` and `/usr/share/keyrings/ug-paneld.gpg`.
 
 **Betas:** write `beta` instead of `stable` in the second line. You then get beta versions as well as stable ones, always whichever is newest, and once a beta's stable release is out, `apt upgrade` moves you on to it. To go back to stable only, write `stable` again; you stay on the installed beta until the next stable release replaces it.
 
@@ -341,15 +341,23 @@ Write it atomically (temp file + rename). A name the host also has locally just 
 ```
 $ cat /run/ug-fand/status
 mode=default
+interval=3
 cpu_temp=44
-sys_temp=45
-cpufan1=575
-cpufan2=599
-sysfan1=789
-sysfan2=796
-cpu_pct=12
+sys_temp=46
+cpufan1=683
+cpufan2=720
+sysfan1=597
+sysfan2=625
+cpu_pct=15
 sys_pct=28
+crit_cpu=88
+crit_sys=68
+cpu_curve=0:15,60:15,70:38,78:71,86:100
+sys_curve=0:28,52:28,58:55,63:80,68:100
+stalled=
 ```
+
+`stalled=` lists the fans that count as stalled, for example `sysfan2`. Empty means no alarm.
 
 <details>
 <summary><b>EC fan registers (drive the fans yourself)</b></summary>
@@ -532,7 +540,7 @@ Settings you change on the display or in the web UI (brightness, timeout, wallpa
 |-----|---------|-------------|
 | `poll_rate` | `2` | How often to poll system stats (seconds, 1 to 60) |
 | `disk_interval` | `30` | How often to poll drive temperatures (seconds, 5-3600). On Unraid they come from emhttpd's `disks.ini` (no disk I/O, spun-down drives stay asleep); elsewhere every poll is a real SMART query per drive (`drivetemp`), which audibly unparks HDD heads — hence the separate, slower clock |
-| `brightness` | `100` | Backlight brightness (1-100) |
+| `brightness` | `100` | Backlight brightness (0-100, `0` = off, tap to wake) |
 | `backlight_timeout` | `30` | Seconds before the screen sleeps (0 = never) |
 | `language` | `en` | UI language default: `en`, `de`, `es`, `fr`, `pt`, or `id`. Changing it on the panel saves to `state.json` and overrides this; set it here as the default for a fresh install |
 | `sleep_brightness` | `0` | Backlight % while asleep; `0` is fully off (tap-to-wake still works) |
